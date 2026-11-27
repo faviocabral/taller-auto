@@ -1,0 +1,28 @@
+{
+  "name": "taller-autos",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "^6.0.2",
+    "admin-lte": "^4.0.2",
+    "bootstrap": "^5.3.8",
+    "bootstrap-icons": "^1.13.1",
+    "jquery": "3.7.1",
+    "jquery-ui-dist": "1.13.3",
+    "pivottable": "^2.23.0",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "sweetalert2": "^11.26.25",
+    "vite": "^8.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3"
+  }
+}
