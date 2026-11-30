@@ -26,8 +26,12 @@ create table if not exists clientes (
   creado_en timestamptz not null default now()
 );
 
-alter table usuarios add constraint fk_usuario_cliente
-  foreign key (cliente_id) references clientes(id) on delete cascade;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'fk_usuario_cliente') then
+    alter table usuarios add constraint fk_usuario_cliente
+      foreign key (cliente_id) references clientes(id) on delete cascade;
+  end if;
+end $$;
 
 create table if not exists mecanicos (
   id bigint generated always as identity primary key,
@@ -37,6 +41,13 @@ create table if not exists mecanicos (
   especialidad text,
   activo boolean not null default true
 );
+
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'fk_usuario_mecanico') then
+    alter table usuarios add constraint fk_usuario_mecanico
+      foreign key (mecanico_id) references mecanicos(id) on delete cascade;
+  end if;
+end $$;
 
 create table if not exists vehiculos (
   id bigint generated always as identity primary key,
@@ -142,3 +153,164 @@ create index if not exists idx_evidencias_orden on evidencias(orden_id);
 create index if not exists idx_pagos_cliente on pagos(cliente_id);
 create unique index if not exists usuarios_cliente_unico
   on usuarios(cliente_id) where cliente_id is not null;
+create unique index if not exists usuarios_mecanico_unico
+  on usuarios(mecanico_id) where mecanico_id is not null;
+
+-- =====================================================
+-- Sucursales (talleres)
+-- =====================================================
+create table if not exists talleres (
+  id bigint generated always as identity primary key,
+  nombre text not null,
+  direccion text,
+  telefono text,
+  activo boolean not null default true,
+  creado_en timestamptz not null default now()
+);
+
+-- Mecánicos, staff y órdenes pertenecen (opcionalmente) a una sucursal
+alter table mecanicos add column if not exists taller_id bigint
+  references talleres(id) on delete set null;
+alter table usuarios add column if not exists taller_id bigint
+  references talleres(id) on delete set null;
+alter table ordenes add column if not exists taller_id bigint
+  references talleres(id) on delete set null;
+alter table pagos add column if not exists taller_id bigint
+  references talleres(id) on delete set null;
+
+-- =====================================================
+-- Equipos de mecánicos (grupo con su jefe de mecánicos)
+-- =====================================================
+create table if not exists equipos (
+  id bigint generated always as identity primary key,
+  taller_id bigint references talleres(id) on delete set null,
+  nombre text not null,
+  jefe_id bigint references mecanicos(id) on delete set null,  -- jefe del equipo
+  activo boolean not null default true,
+  creado_en timestamptz not null default now()
+);
+
+-- Un mecánico puede estar en varios equipos (p. ej. refuerzo)
+create table if not exists equipo_miembros (
+  equipo_id bigint not null references equipos(id) on delete cascade,
+  mecanico_id bigint not null references mecanicos(id) on delete cascade,
+  creado_en timestamptz not null default now(),
+  primary key (equipo_id, mecanico_id)
+);
+
+-- =====================================================
+-- Agendamientos: el cliente agenda un turno con su vehículo
+-- =====================================================
+create table if not exists agendamientos (
+  id bigint generated always as identity primary key,
+  cliente_id bigint not null references clientes(id) on delete cascade,
+  vehiculo_id bigint not null references vehiculos(id) on delete cascade,
+  taller_id bigint references talleres(id) on delete set null,
+  fecha_hora timestamptz not null,
+  motivo text,
+  estado text not null default 'pendiente',
+  -- pendiente | confirmado | cancelado | completado | ausente
+  nota text,
+  orden_id bigint references ordenes(id) on delete set null,   -- orden generada al recepcionar
+  creado_por text not null default 'cliente',                  -- cliente | staff
+  creado_en timestamptz not null default now()
+);
+
+-- Trazabilidad inversa: la orden sabe de qué turno vino
+alter table ordenes add column if not exists agendamiento_id bigint
+  references agendamientos(id) on delete set null;
+
+-- =====================================================
+-- Historial de propietarios: un vehículo puede cambiar de cliente
+-- (el propietario actual sigue siendo vehiculos.cliente_id;
+--  aquí queda el registro completo de transferencias)
+-- =====================================================
+create table if not exists vehiculo_propietarios (
+  id bigint generated always as identity primary key,
+  vehiculo_id bigint not null references vehiculos(id) on delete cascade,
+  cliente_id bigint not null references clientes(id) on delete cascade,
+  desde timestamptz not null default now(),
+  hasta timestamptz,                          -- null = propietario actual
+  nota text,
+  creado_en timestamptz not null default now()
+);
+
+-- Un solo propietario vigente por vehículo
+create unique index if not exists vehiculo_propietario_actual
+  on vehiculo_propietarios(vehiculo_id) where hasta is null;
+
+-- =====================================================
+-- Trabajos de una orden: cada tarea asignada a un mecánico
+-- o equipo, con su propio ciclo pendiente → en_curso ⇄ pausado → terminado
+-- =====================================================
+create table if not exists orden_trabajos (
+  id bigint generated always as identity primary key,
+  orden_id bigint not null references ordenes(id) on delete cascade,
+  mecanico_id bigint references mecanicos(id) on delete set null,   -- asignado a
+  equipo_id bigint references equipos(id) on delete set null,
+  descripcion text not null,
+  estado text not null default 'pendiente',
+  -- pendiente | en_curso | pausado | terminado
+  orden smallint not null default 0,            -- posición en la lista de la orden
+  iniciado_en timestamptz,
+  terminado_en timestamptz,
+  creado_en timestamptz not null default now()
+);
+
+-- Reloj de trabajo: cada inicio / pausa / reanudación / fin queda asentado
+-- (el tiempo efectivo se calcula sumando tramos inicio→pausa/fin)
+create table if not exists trabajo_eventos (
+  id bigint generated always as identity primary key,
+  trabajo_id bigint not null references orden_trabajos(id) on delete cascade,
+  mecanico_id bigint references mecanicos(id) on delete set null,
+  evento text not null,                         -- inicio | pausa | reanudar | fin
+  nota text,
+  creado_en timestamptz not null default now()
+);
+
+-- Las evidencias pueden colgar de un trabajo puntual, no solo de la orden
+alter table evidencias add column if not exists trabajo_id bigint
+  references orden_trabajos(id) on delete set null;
+
+-- =====================================================
+-- Vista: historial de servicios por vehículo
+-- =====================================================
+create or replace view v_historial_vehiculo as
+select
+  o.id as orden_id,
+  o.vehiculo_id,
+  v.patente,
+  v.marca,
+  v.modelo,
+  o.cliente_id,
+  c.nombre || ' ' || c.apellido as cliente_nombre,
+  o.mecanico_id,
+  m.nombre || ' ' || m.apellido as mecanico_nombre,
+  o.taller_id,
+  t.nombre as taller_nombre,
+  o.estado,
+  o.motivo,
+  o.km_ingreso,
+  o.fecha_recepcion,
+  o.fecha_entrega,
+  (select coalesce(sum(i.cantidad * i.precio_unit), 0)
+     from presupuestos p
+     join presupuesto_items i on i.presupuesto_id = p.id
+    where p.orden_id = o.id and p.estado = 'aprobado') as total_aprobado
+from ordenes o
+join vehiculos v on v.id = o.vehiculo_id
+join clientes c on c.id = o.cliente_id
+left join mecanicos m on m.id = o.mecanico_id
+left join talleres t on t.id = o.taller_id;
+
+create index if not exists idx_ordenes_taller on ordenes(taller_id);
+create index if not exists idx_mecanicos_taller on mecanicos(taller_id);
+create index if not exists idx_equipo_miembros_mecanico on equipo_miembros(mecanico_id);
+create index if not exists idx_agendamientos_cliente on agendamientos(cliente_id);
+create index if not exists idx_agendamientos_vehiculo on agendamientos(vehiculo_id);
+create index if not exists idx_agendamientos_fecha on agendamientos(fecha_hora);
+create index if not exists idx_propietarios_vehiculo on vehiculo_propietarios(vehiculo_id);
+create index if not exists idx_propietarios_cliente on vehiculo_propietarios(cliente_id);
+create index if not exists idx_trabajos_orden on orden_trabajos(orden_id);
+create index if not exists idx_trabajos_mecanico on orden_trabajos(mecanico_id);
+create index if not exists idx_trabajo_eventos_trabajo on trabajo_eventos(trabajo_id);

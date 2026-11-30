@@ -3,9 +3,9 @@ import { apiFetch } from '../api';
 import { toast, aviso, confirmar } from '../utils/notify';
 import { Avatar } from '../components/Avatar';
 
-const VACIO = { nombre: '', apellido: '', telefono: '', especialidad: '' };
+const VACIO = { nombre: '', apellido: '', telefono: '', especialidad: '', tallerId: '' };
 
-export const MecanicosView = ({ mecanicos }) => {
+export const MecanicosView = ({ mecanicos, talleres = [] }) => {
   const [form, setForm] = useState(VACIO);
   const [editando, setEditando] = useState(null);
   const [accesoDe, setAccesoDe] = useState(null);
@@ -49,6 +49,10 @@ export const MecanicosView = ({ mecanicos }) => {
               <input className="form-control" placeholder="Apellido *" value={form.apellido} onChange={set('apellido')} required />
               <input className="form-control" placeholder="Teléfono" value={form.telefono} onChange={set('telefono')} />
               <input className="form-control" placeholder="Especialidad (ej. motor, frenos)" value={form.especialidad} onChange={set('especialidad')} />
+              <select className="form-select" value={form.tallerId} onChange={set('tallerId')}>
+                <option value="">Sucursal (cualquiera)</option>
+                {talleres.filter((t) => t.activo).map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+              </select>
               <div className="d-flex gap-2">
                 <button className="btn btn-primary flex-grow-1">{editando ? 'Guardar' : 'Agregar'}</button>
                 {editando && <button type="button" className="btn btn-outline-secondary" onClick={() => { setEditando(null); setForm(VACIO); }}>Cancelar</button>}
@@ -64,10 +68,10 @@ export const MecanicosView = ({ mecanicos }) => {
           <div className="table-responsive">
             <table className="table table-hover mb-0 align-middle">
               <thead className="table-light">
-                <tr><th>Mecánico</th><th>Teléfono</th><th>Especialidad</th><th>Acceso</th><th className="text-end">Acciones</th></tr>
+                <tr><th>Mecánico</th><th>Teléfono</th><th>Especialidad</th><th>Sucursal</th><th>Acceso</th><th className="text-end">Acciones</th></tr>
               </thead>
               <tbody>
-                {mecanicos.length === 0 && <tr><td colSpan={5} className="text-center text-muted py-4">Sin mecánicos</td></tr>}
+                {mecanicos.length === 0 && <tr><td colSpan={6} className="text-center text-muted py-4">Sin mecánicos</td></tr>}
                 {mecanicos.map((m) => (
                   <tr key={m.id} className={m.activo ? '' : 'text-muted'}>
                     <td>
@@ -78,6 +82,7 @@ export const MecanicosView = ({ mecanicos }) => {
                     </td>
                     <td>{m.telefono || '—'}</td>
                     <td>{m.especialidad || '—'}</td>
+                    <td>{m.taller?.nombre || '—'}</td>
                     <td>
                       {m.accesoUsuario
                         ? <span className="badge bg-success-subtle text-success"><i className="bi bi-check-circle me-1"></i>{m.accesoUsuario}</span>
@@ -85,7 +90,7 @@ export const MecanicosView = ({ mecanicos }) => {
                     </td>
                     <td className="text-end">
                       <div className="btn-group btn-group-sm">
-                        <button className="btn btn-outline-primary" onClick={() => { setEditando(m); setForm({ nombre: m.nombre, apellido: m.apellido, telefono: m.telefono || '', especialidad: m.especialidad || '' }); }}>
+                        <button className="btn btn-outline-primary" onClick={() => { setEditando(m); setForm({ nombre: m.nombre, apellido: m.apellido, telefono: m.telefono || '', especialidad: m.especialidad || '', tallerId: m.tallerId || '' }); }}>
                           <i className="bi bi-pencil"></i>
                         </button>
                         <button className="btn btn-outline-secondary" title="Acceso a pantalla de mecánico"

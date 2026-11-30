@@ -3,6 +3,7 @@ import { apiFetch, apiFetchForm } from '../api';
 import { Paginador } from '../components/Paginador';
 import { usePaginacion } from '../hooks/usePaginacion';
 import { toast, aviso, confirmar } from '../utils/notify';
+import { fmtFechaHora } from '../utils/estados';
 
 const VACIO = { clienteId: '', marca: '', modelo: '', anio: '', patente: '', color: '', chasis: '', km: '' };
 
@@ -12,6 +13,7 @@ export const VehiculosView = ({ vehiculos, clientes }) => {
   const [form, setForm] = useState(VACIO);
   const [editando, setEditando] = useState(null);
   const [leyendoDoc, setLeyendoDoc] = useState(false);
+  const [historialDe, setHistorialDe] = useState(null);
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const recargar = () => window.dispatchEvent(new Event('taller:reload'));
@@ -135,6 +137,10 @@ export const VehiculosView = ({ vehiculos, clientes }) => {
                         <button className="btn btn-outline-primary" onClick={() => { setEditando(v); setForm({ clienteId: v.clienteId, marca: v.marca, modelo: v.modelo, anio: v.anio || '', patente: v.patente || '', color: v.color || '', chasis: v.chasis || '', km: v.km || '' }); }}>
                           <i className="bi bi-pencil"></i>
                         </button>
+                        <button className="btn btn-outline-secondary" title="Historial de propietarios / transferir"
+                          onClick={() => setHistorialDe(v)}>
+                          <i className="bi bi-arrow-left-right"></i>
+                        </button>
                         <button className="btn btn-outline-danger" onClick={async () => {
                           if (!(await confirmar(`¿Eliminar ${v.marca} ${v.modelo}?`, 'Se borrarán sus órdenes y evidencias.'))) return;
                           try { await apiFetch(`/api/vehiculos/${v.id}`, { method: 'DELETE' }); toast('Eliminado'); recargar(); }
@@ -154,6 +160,84 @@ export const VehiculosView = ({ vehiculos, clientes }) => {
             porPagina={porPagina} onPorPagina={setPorPagina} />
         </div>
       </div>
+
+      {historialDe && (
+        <HistorialVehiculo vehiculo={historialDe} clientes={clientes}
+          onClose={() => setHistorialDe(null)} recargar={recargar} />
+      )}
     </div>
   );
 };
+
+// ── Modal: historial de propietarios + transferencia de dueño ──
+function HistorialVehiculo({ vehiculo, clientes, onClose, recargar }) {
+  const [propietarios, setPropietarios] = useState(null);
+  const [nuevoCliente, setNuevoCliente] = useState('');
+  const [nota, setNota] = useState('');
+
+  const cargar = () =>
+    apiFetch(`/api/vehiculos/${vehiculo.id}/propietarios`).then(setPropietarios).catch((e) => aviso(e.message, 'error'));
+  React.useEffect(() => { cargar(); }, [vehiculo.id]);
+
+  const transferir = async (e) => {
+    e.preventDefault();
+    if (!nuevoCliente) return;
+    try {
+      await apiFetch(`/api/vehiculos/${vehiculo.id}/transferir`, {
+        method: 'POST', body: JSON.stringify({ clienteId: Number(nuevoCliente), nota: nota || null }),
+      });
+      toast('Vehículo transferido');
+      setNuevoCliente(''); setNota('');
+      cargar(); recargar();
+    } catch (err) { aviso(err.message, 'error'); }
+  };
+
+  const otrosClientes = clientes.filter((c) => c.id !== vehiculo.clienteId);
+
+  return (
+    <>
+      <div className="modal-backdrop fade show" onClick={onClose}></div>
+      <div className="modal fade show d-block" tabIndex={-1}>
+        <div className="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+          <div className="modal-content">
+            <div className="modal-header">
+              <h6 className="modal-title">
+                <i className="bi bi-arrow-left-right me-2"></i>{vehiculo.marca} {vehiculo.modelo}
+                {vehiculo.patente && <span className="badge bg-dark ms-2">{vehiculo.patente}</span>}
+              </h6>
+              <button className="btn-close" onClick={onClose}></button>
+            </div>
+            <div className="modal-body">
+              <div className="fw-bold small text-muted mb-2">Historial de propietarios</div>
+              {!propietarios && <div className="text-center py-3"><div className="spinner-border spinner-border-sm text-primary" /></div>}
+              {propietarios && (
+                <div className="vstack gap-2 mb-3">
+                  {propietarios.map((p) => (
+                    <div key={p.id} className="d-flex justify-content-between align-items-center border-bottom pb-1 small">
+                      <span className="fw-semibold">{p.cliente?.nombre || `Cliente #${p.clienteId}`}</span>
+                      <span className="text-muted">
+                        {fmtFechaHora(p.desde)} → {p.hasta ? fmtFechaHora(p.hasta) : <span className="badge bg-success-subtle text-success">actual</span>}
+                      </span>
+                    </div>
+                  ))}
+                  {propietarios.length === 0 && <div className="text-muted small">Sin registros (vehículo anterior al historial).</div>}
+                </div>
+              )}
+
+              <div className="fw-bold small text-muted mb-2">Transferir a otro cliente</div>
+              <form onSubmit={transferir} className="vstack gap-2">
+                <select className="form-select form-select-sm" value={nuevoCliente} onChange={(e) => setNuevoCliente(e.target.value)} required>
+                  <option value="">Nuevo propietario *</option>
+                  {otrosClientes.map((c) => <option key={c.id} value={c.id}>{c.apellido}, {c.nombre}</option>)}
+                </select>
+                <input className="form-control form-control-sm" placeholder="Nota (ej: venta, sucesión)" value={nota} onChange={(e) => setNota(e.target.value)} />
+                <button className="btn btn-sm btn-primary"><i className="bi bi-arrow-left-right me-1"></i>Transferir</button>
+              </form>
+            </div>
+            <div className="modal-footer"><button className="btn btn-outline-secondary" onClick={onClose}>Cerrar</button></div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

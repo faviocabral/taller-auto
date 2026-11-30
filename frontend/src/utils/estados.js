@@ -25,6 +25,23 @@ export const TIPO_EVIDENCIA = {
   entrega: 'Entrega',
 };
 
+// Estados de un turno agendado
+export const ESTADO_AGENDA = {
+  pendiente:  { label: 'Pendiente',    badge: 'bg-warning text-dark' },
+  confirmado: { label: 'Confirmado',   badge: 'bg-primary' },
+  completado: { label: 'Recepcionado', badge: 'bg-success' },
+  cancelado:  { label: 'Cancelado',    badge: 'bg-danger' },
+  ausente:    { label: 'Ausente',      badge: 'bg-secondary' },
+};
+
+// Estados de un trabajo asignado dentro de la orden
+export const ESTADO_TRABAJO = {
+  pendiente: { label: 'Pendiente', badge: 'bg-secondary' },
+  en_curso:  { label: 'En curso',  badge: 'bg-warning text-dark' },
+  pausado:   { label: 'Pausado',   badge: 'bg-info text-dark' },
+  terminado: { label: 'Terminado', badge: 'bg-success' },
+};
+
 export const fmtGs = (n) => `Gs. ${Number(n || 0).toLocaleString('es-PY')}`;
 export const fmtFecha = (f) => (f ? new Date(f).toLocaleDateString('es-PY') : '—');
 export const fmtFechaHora = (f) => (f ? new Date(f).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' }) : '—');

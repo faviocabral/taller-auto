@@ -10,6 +10,9 @@ let state = {
   mecanicos: [],
   ordenes: [],
   pagos: [],
+  talleres: [],
+  equipos: [],
+  agendamientos: [],
 };
 
 let cargando = false;
@@ -30,14 +33,17 @@ export const cargarDatos = async () => {
   cargando = true;
   emit();
   try {
-    const [clientes, vehiculos, mecanicos, ordenes, pagos] = await Promise.all([
+    const [clientes, vehiculos, mecanicos, ordenes, pagos, talleres, equipos, agendamientos] = await Promise.all([
       apiFetch('/api/clientes'),
       apiFetch('/api/vehiculos'),
       apiFetch('/api/mecanicos'),
       apiFetch('/api/ordenes'),
       apiFetch('/api/pagos'),
+      apiFetch('/api/talleres'),
+      apiFetch('/api/equipos'),
+      apiFetch('/api/agendamientos'),
     ]);
-    state = { clientes, vehiculos, mecanicos, ordenes, pagos };
+    state = { clientes, vehiculos, mecanicos, ordenes, pagos, talleres, equipos, agendamientos };
   } finally {
     cargando = false;
     emit();

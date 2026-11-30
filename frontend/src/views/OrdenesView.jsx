@@ -2,11 +2,11 @@ import React, { useState } from 'react';
 import { apiFetch, apiFetchForm } from '../api';
 import { moverOrden } from '../store';
 import { toast, aviso, confirmar } from '../utils/notify';
-import { ESTADO_ORDEN, COLUMNAS_KANBAN, PRIORIDAD, TIPO_EVIDENCIA, fmtGs, fmtFecha, fmtFechaHora } from '../utils/estados';
+import { ESTADO_ORDEN, ESTADO_TRABAJO, COLUMNAS_KANBAN, PRIORIDAD, TIPO_EVIDENCIA, fmtGs, fmtFecha, fmtFechaHora } from '../utils/estados';
 
-const VACIO = { vehiculoId: '', mecanicoId: '', motivo: '', kmIngreso: '', prioridad: 'normal', observaciones: '' };
+const VACIO = { vehiculoId: '', mecanicoId: '', tallerId: '', motivo: '', kmIngreso: '', prioridad: 'normal', observaciones: '' };
 
-export const OrdenesView = ({ ordenes, clientes, vehiculos, mecanicos }) => {
+export const OrdenesView = ({ ordenes, clientes, vehiculos, mecanicos, talleres = [], equipos = [] }) => {
   const [form, setForm] = useState(VACIO);
   const [verForm, setVerForm] = useState(false);
   const [detalle, setDetalle] = useState(null);
@@ -69,6 +69,12 @@ export const OrdenesView = ({ ordenes, clientes, vehiculos, mecanicos }) => {
                 <select className="form-select" value={form.mecanicoId} onChange={set('mecanicoId')}>
                   <option value="">Mecánico (sin asignar)</option>
                   {mecanicos.filter((m) => m.activo).map((m) => <option key={m.id} value={m.id}>{m.apellido}, {m.nombre}</option>)}
+                </select>
+              </div>
+              <div className="col-md-3">
+                <select className="form-select" value={form.tallerId} onChange={set('tallerId')}>
+                  <option value="">Sucursal (cualquiera)</option>
+                  {talleres.filter((t) => t.activo).map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
                 </select>
               </div>
               <div className="col-md-3">
@@ -137,18 +143,19 @@ export const OrdenesView = ({ ordenes, clientes, vehiculos, mecanicos }) => {
 
       {detalle && (
         <DetalleOrden ordenId={detalle} onClose={() => setDetalle(null)} recargar={recargar}
-          clientes={clientes} vehiculos={vehiculos} mecanicos={mecanicos} />
+          clientes={clientes} vehiculos={vehiculos} mecanicos={mecanicos} talleres={talleres} equipos={equipos} />
       )}
     </div>
   );
 };
 
 // ── Detalle de la orden: datos + seguimiento + presupuesto + evidencias ──
-function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanicos }) {
+function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanicos, talleres, equipos }) {
   const [orden, setOrden] = useState(null);
   const [seguimiento, setSeguimiento] = useState([]);
   const [presupuesto, setPresupuesto] = useState(null);
   const [evidencias, setEvidencias] = useState([]);
+  const [trabajos, setTrabajos] = useState([]);
   const [items, setItems] = useState([]);
   const [nota, setNota] = useState('');
   const [tab, setTab] = useState('detalle');
@@ -158,13 +165,14 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
 
   const cargar = async () => {
     try {
-      const [o, seg, pre, ev] = await Promise.all([
+      const [o, seg, pre, ev, tr] = await Promise.all([
         apiFetch(`/api/ordenes`).then((l) => l.find((x) => x.id === ordenId)),
         apiFetch(`/api/ordenes/${ordenId}/seguimiento`),
         apiFetch(`/api/ordenes/${ordenId}/presupuesto`),
         apiFetch(`/api/ordenes/${ordenId}/evidencias`),
+        apiFetch(`/api/ordenes/${ordenId}/trabajos`),
       ]);
-      setOrden(o); setSeguimiento(seg); setPresupuesto(pre); setEvidencias(ev);
+      setOrden(o); setSeguimiento(seg); setPresupuesto(pre); setEvidencias(ev); setTrabajos(tr);
       if (pre) setItems(pre.items.map((i) => ({ ...i })));
     } catch (e) { aviso(e.message, 'error'); }
   };
@@ -249,7 +257,7 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
             </div>
             <div className="modal-body">
               <ul className="nav nav-tabs mb-3">
-                {[['detalle', 'Detalle'], ['seguimiento', 'Seguimiento'], ['presupuesto', 'Presupuesto'], ['evidencias', 'Evidencias']].map(([k, l]) => (
+                {[['detalle', 'Detalle'], ['trabajos', 'Trabajos'], ['seguimiento', 'Seguimiento'], ['presupuesto', 'Presupuesto'], ['evidencias', 'Evidencias']].map(([k, l]) => (
                   <li className="nav-item" key={k}>
                     <button className={`nav-link ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</button>
                   </li>
@@ -275,6 +283,18 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
                             {mecanicos.filter((m) => m.activo).map((m) => <option key={m.id} value={m.id}>{m.apellido}, {m.nombre}</option>)}
                           </select>
                         </td></tr>
+                        <tr><th>Sucursal</th><td>
+                          <select className="form-select form-select-sm" value={orden.tallerId || ''}
+                            onChange={async (e) => {
+                              try {
+                                await apiFetch(`/api/ordenes/${orden.id}`, { method: 'PUT', body: JSON.stringify({ tallerId: e.target.value || null }) });
+                                toast('Sucursal asignada'); cargar(); recargar();
+                              } catch (err) { aviso(err.message, 'error'); }
+                            }}>
+                            <option value="">Sin sucursal</option>
+                            {talleres.filter((t) => t.activo).map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+                          </select>
+                        </td></tr>
                         <tr><th>Prioridad</th><td><span className={`badge ${PRIORIDAD[orden.prioridad]?.badge}`}>{orden.prioridad}</span></td></tr>
                         <tr><th>Recepción</th><td>{fmtFechaHora(orden.fechaRecepcion)}</td></tr>
                         <tr><th>Km ingreso</th><td>{orden.kmIngreso?.toLocaleString('es-PY') || '—'}</td></tr>
@@ -296,6 +316,10 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
                     )}
                   </div>
                 </div>
+              )}
+
+              {tab === 'trabajos' && (
+                <TabTrabajos ordenId={ordenId} trabajos={trabajos} mecanicos={mecanicos} equipos={equipos} recargar={cargar} />
               )}
 
               {tab === 'seguimiento' && (
@@ -445,5 +469,111 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
         </>
       )}
     </>
+  );
+}
+
+// ── Pestaña Trabajos: tareas asignadas a mecánicos/equipos dentro de la orden ──
+function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
+  const [descripcion, setDescripcion] = useState('');
+  const [asignado, setAsignado] = useState(''); // 'mec:ID' | 'eq:ID'
+  const [expandido, setExpandido] = useState(null);
+  const [eventos, setEventos] = useState([]);
+
+  const agregar = async (e) => {
+    e.preventDefault();
+    if (!descripcion.trim()) return;
+    const [tipo, id] = asignado.split(':');
+    try {
+      await apiFetch(`/api/ordenes/${ordenId}/trabajos`, {
+        method: 'POST',
+        body: JSON.stringify({
+          descripcion: descripcion.trim(),
+          mecanicoId: tipo === 'mec' ? Number(id) : null,
+          equipoId: tipo === 'eq' ? Number(id) : null,
+        }),
+      });
+      setDescripcion(''); setAsignado('');
+      toast('Trabajo asignado'); recargar();
+    } catch (err) { aviso(err.message, 'error'); }
+  };
+
+  const verEventos = async (t) => {
+    if (expandido === t.id) { setExpandido(null); return; }
+    setExpandido(t.id);
+    try { setEventos(await apiFetch(`/api/trabajos/${t.id}/eventos`)); }
+    catch (err) { aviso(err.message, 'error'); }
+  };
+
+  return (
+    <div>
+      <form onSubmit={agregar} className="d-flex gap-2 mb-3">
+        <input className="form-control form-control-sm" placeholder="Descripción del trabajo (ej: cambio de pastillas) *"
+          value={descripcion} onChange={(e) => setDescripcion(e.target.value)} required />
+        <select className="form-select form-select-sm" style={{ maxWidth: '220px' }} value={asignado} onChange={(e) => setAsignado(e.target.value)}>
+          <option value="">Sin asignar</option>
+          <optgroup label="Mecánicos">
+            {mecanicos.filter((m) => m.activo).map((m) => <option key={m.id} value={`mec:${m.id}`}>{m.apellido}, {m.nombre}</option>)}
+          </optgroup>
+          <optgroup label="Equipos">
+            {equipos.filter((eq) => eq.activo).map((eq) => <option key={eq.id} value={`eq:${eq.id}`}>{eq.nombre}</option>)}
+          </optgroup>
+        </select>
+        <button className="btn btn-sm btn-primary text-nowrap"><i className="bi bi-plus-lg me-1"></i>Asignar</button>
+      </form>
+
+      <table className="table table-sm align-middle">
+        <thead className="table-light">
+          <tr><th>Trabajo</th><th>Asignado a</th><th>Estado</th><th>Inicio</th><th>Fin</th><th className="text-end">Acciones</th></tr>
+        </thead>
+        <tbody>
+          {trabajos.length === 0 && <tr><td colSpan={6} className="text-center text-muted py-4">Sin trabajos asignados</td></tr>}
+          {trabajos.map((t) => {
+            const cfg = ESTADO_TRABAJO[t.estado] || { label: t.estado, badge: 'bg-secondary' };
+            return (
+              <React.Fragment key={t.id}>
+                <tr>
+                  <td className="fw-semibold">{t.descripcion}</td>
+                  <td className="small">
+                    {t.mecanico?.nombre && <span><i className="bi bi-person-gear me-1"></i>{t.mecanico.nombre}</span>}
+                    {t.equipo?.nombre && <span className="badge bg-light text-dark border ms-1"><i className="bi bi-diagram-3 me-1"></i>{t.equipo.nombre}</span>}
+                    {!t.mecanico?.nombre && !t.equipo?.nombre && <span className="text-muted">Sin asignar</span>}
+                  </td>
+                  <td><span className={`badge ${cfg.badge}`}>{cfg.label}</span></td>
+                  <td className="small">{t.iniciadoEn ? fmtFechaHora(t.iniciadoEn) : '—'}</td>
+                  <td className="small">{t.terminadoEn ? fmtFechaHora(t.terminadoEn) : '—'}</td>
+                  <td className="text-end">
+                    <div className="btn-group btn-group-sm">
+                      <button className="btn btn-outline-secondary" title="Ver bitácora" onClick={() => verEventos(t)}>
+                        <i className={`bi ${expandido === t.id ? 'bi-chevron-up' : 'bi-clock-history'}`}></i>
+                      </button>
+                      <button className="btn btn-outline-danger" onClick={async () => {
+                        if (!(await confirmar(`¿Eliminar el trabajo "${t.descripcion}"?`))) return;
+                        try { await apiFetch(`/api/trabajos/${t.id}`, { method: 'DELETE' }); toast('Eliminado'); recargar(); }
+                        catch (err) { aviso(err.message, 'error'); }
+                      }}><i className="bi bi-trash"></i></button>
+                    </div>
+                  </td>
+                </tr>
+                {expandido === t.id && (
+                  <tr>
+                    <td colSpan={6} className="bg-light">
+                      {eventos.length === 0 && <div className="small text-muted py-1">Sin eventos todavía.</div>}
+                      {eventos.map((ev) => (
+                        <div key={ev.id} className="d-flex gap-2 small border-bottom py-1">
+                          <span className="badge bg-secondary-subtle text-secondary" style={{ minWidth: '70px' }}>{ev.evento}</span>
+                          <span className="flex-grow-1">{ev.nota || ''}</span>
+                          <span className="text-muted">{ev.mecanico?.nombre || ''}</span>
+                          <span className="text-muted" style={{ fontSize: '10px' }}>{fmtFechaHora(ev.creadoEn)}</span>
+                        </div>
+                      ))}
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

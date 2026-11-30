@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { apiFetch, apiFetchForm } from '../api';
 import { toast, aviso, confirmar } from '../utils/notify';
 import { Navbar } from '../components/Navbar';
-import { ESTADO_ORDEN, TIPO_EVIDENCIA, fmtGs, fmtFecha, fmtFechaHora } from '../utils/estados';
+import { ESTADO_ORDEN, ESTADO_AGENDA, TIPO_EVIDENCIA, fmtGs, fmtFecha, fmtFechaHora } from '../utils/estados';
 
 const ESTADO_PAGO = { pendiente: ['Pendiente', 'bg-secondary'], en_revision: ['En revisión', 'bg-warning text-dark'], confirmado: ['Pagado', 'bg-success'], rechazado: ['Rechazado', 'bg-danger'] };
 
@@ -25,7 +25,7 @@ export default function ClienteView({ usuario, onLogout }) {
     </div>
   );
 
-  const { vehiculos, ordenes, ordenActiva, presupuesto, seguimiento, evidencias, pagos } = data;
+  const { vehiculos, ordenes, ordenActiva, presupuesto, seguimiento, evidencias, pagos, agendamientos } = data;
 
   return (
     <div className="min-vh-100 bg-light">
@@ -34,7 +34,7 @@ export default function ClienteView({ usuario, onLogout }) {
         <h5 className="fw-bold mb-3"><i className="bi bi-person-circle me-2"></i>Hola, {usuario.nombre || usuario.usuario}</h5>
 
         <ul className="nav nav-pills mb-3">
-          {[['orden', 'Mi orden'], ['pagos', 'Pagos'], ['historial', 'Historial'], ['consulta', 'Consultar']].map(([k, l]) => (
+          {[['orden', 'Mi orden'], ['turnos', 'Turnos'], ['pagos', 'Pagos'], ['historial', 'Historial'], ['consulta', 'Consultar']].map(([k, l]) => (
             <li className="nav-item" key={k}>
               <button className={`nav-link ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</button>
             </li>
@@ -42,6 +42,7 @@ export default function ClienteView({ usuario, onLogout }) {
         </ul>
 
         {tab === 'orden' && <TabOrden orden={ordenActiva} presupuesto={presupuesto} seguimiento={seguimiento} evidencias={evidencias} vehiculos={vehiculos} recargar={cargar} />}
+        {tab === 'turnos' && <TabTurnos agendamientos={agendamientos || []} vehiculos={vehiculos} recargar={cargar} />}
         {tab === 'pagos' && <TabPagos pagos={pagos} recargar={cargar} />}
         {tab === 'historial' && <TabHistorial ordenes={ordenes.filter((o) => !ordenActiva || o.id !== ordenActiva.id)} />}
         {tab === 'consulta' && <TabConsulta />}
@@ -163,6 +164,129 @@ function TabOrden({ orden, presupuesto, seguimiento, evidencias, vehiculos, reca
             </div>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+function TabTurnos({ agendamientos, vehiculos, recargar }) {
+  const [talleres, setTalleres] = useState([]);
+  const [form, setForm] = useState({ vehiculoId: '', tallerId: '', fechaHora: '', motivo: '' });
+  const [verForm, setVerForm] = useState(false);
+
+  useEffect(() => {
+    apiFetch('/api/talleres').then(setTalleres).catch(() => {});
+  }, []);
+
+  const pedir = async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/cliente/agendamiento', {
+        method: 'POST',
+        body: JSON.stringify({ ...form, fechaHora: new Date(form.fechaHora).toISOString() }),
+      });
+      toast('Turno solicitado — el taller lo confirmará');
+      setForm({ vehiculoId: '', tallerId: '', fechaHora: '', motivo: '' });
+      setVerForm(false);
+      recargar();
+    } catch (err) { aviso(err.message, 'error'); }
+  };
+
+  const cancelar = async (a) => {
+    if (!(await confirmar('¿Cancelar este turno?'))) return;
+    try {
+      await apiFetch(`/api/cliente/agendamientos/${a.id}/cancelar`, { method: 'POST' });
+      toast('Turno cancelado'); recargar();
+    } catch (err) { aviso(err.message, 'error'); }
+  };
+
+  const proximos = agendamientos
+    .filter((a) => ['pendiente', 'confirmado'].includes(a.estado))
+    .sort((a, b) => new Date(a.fechaHora) - new Date(b.fechaHora));
+  const pasados = agendamientos
+    .filter((a) => !proximos.includes(a))
+    .sort((a, b) => new Date(b.fechaHora) - new Date(a.fechaHora));
+
+  const Fila = ({ a }) => {
+    const cfg = ESTADO_AGENDA[a.estado] || { label: a.estado, badge: 'bg-secondary' };
+    return (
+      <div className="d-flex justify-content-between align-items-center border-bottom py-2">
+        <div>
+          <div className="fw-semibold small">{fmtFechaHora(a.fechaHora)}</div>
+          <div className="small text-muted">
+            {a.vehiculo?.nombre} {a.vehiculo?.patente && `· ${a.vehiculo.patente}`}
+            {a.taller?.nombre && ` · ${a.taller.nombre}`}
+          </div>
+          {a.motivo && <div className="small">{a.motivo}</div>}
+        </div>
+        <div className="d-flex align-items-center gap-2">
+          <span className={`badge ${cfg.badge}`}>{cfg.label}</span>
+          {['pendiente', 'confirmado'].includes(a.estado) && (
+            <button className="btn btn-sm btn-outline-danger" title="Cancelar turno" onClick={() => cancelar(a)}>
+              <i className="bi bi-x-lg"></i>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div>
+      <div className="d-flex justify-content-between align-items-center mb-3">
+        <div className="text-muted small">Pedí un turno y el taller te lo confirma.</div>
+        <button className={`btn btn-sm ${verForm ? 'btn-outline-secondary' : 'btn-primary'}`} onClick={() => setVerForm(!verForm)}>
+          <i className={`bi ${verForm ? 'bi-x' : 'bi-calendar-plus'} me-1`}></i>{verForm ? 'Cerrar' : 'Pedir turno'}
+        </button>
+      </div>
+
+      {verForm && (
+        <div className="card shadow-sm mb-3">
+          <div className="card-body">
+            <form onSubmit={pedir} className="row g-2">
+              <div className="col-md-6">
+                <select className="form-select" value={form.vehiculoId} onChange={(e) => setForm({ ...form, vehiculoId: e.target.value })} required>
+                  <option value="">Tu vehículo *</option>
+                  {vehiculos.map((v) => <option key={v.id} value={v.id}>{v.marca} {v.modelo} {v.patente ? `· ${v.patente}` : ''}</option>)}
+                </select>
+              </div>
+              <div className="col-md-6">
+                <select className="form-select" value={form.tallerId} onChange={(e) => setForm({ ...form, tallerId: e.target.value })}>
+                  <option value="">Sucursal (cualquiera)</option>
+                  {talleres.filter((t) => t.activo).map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+                </select>
+              </div>
+              <div className="col-md-6">
+                <input className="form-control" type="datetime-local" value={form.fechaHora}
+                  onChange={(e) => setForm({ ...form, fechaHora: e.target.value })} required />
+              </div>
+              <div className="col-md-6">
+                <input className="form-control" placeholder="Motivo (ej: service, ruido en frenos)" value={form.motivo}
+                  onChange={(e) => setForm({ ...form, motivo: e.target.value })} />
+              </div>
+              <div className="col-12 text-end">
+                <button className="btn btn-primary"><i className="bi bi-send me-1"></i>Solicitar turno</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <div className="card shadow-sm mb-3">
+        <div className="card-header bg-white fw-bold">Próximos turnos</div>
+        <div className="card-body">
+          {proximos.length === 0 && <div className="text-muted small">No tenés turnos pendientes.</div>}
+          {proximos.map((a) => <Fila key={a.id} a={a} />)}
+        </div>
+      </div>
+
+      {pasados.length > 0 && (
+        <div className="card shadow-sm">
+          <div className="card-header bg-white fw-bold text-muted">Historial de turnos</div>
+          <div className="card-body">
+            {pasados.map((a) => <Fila key={a.id} a={a} />)}
+          </div>
+        </div>
       )}
     </div>
   );

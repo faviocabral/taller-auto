@@ -6,6 +6,9 @@ import { VehiculosView } from './VehiculosView';
 import { MecanicosView } from './MecanicosView';
 import { OrdenesView } from './OrdenesView';
 import { FacturacionView } from './FacturacionView';
+import { AgendaView } from './AgendaView';
+import { EquiposView } from './EquiposView';
+import { TalleresView } from './TalleresView';
 
 const ReportesView = React.lazy(() => import('./ReportesView').then((m) => ({ default: m.ReportesView })));
 
@@ -17,9 +20,12 @@ import { aviso } from '../utils/notify';
 
 const TITULOS = {
   ordenes: 'Tablero de órdenes',
+  agenda: 'Agenda de turnos',
   clientes: 'Clientes',
   vehiculos: 'Vehículos',
   mecanicos: 'Mecánicos',
+  equipos: 'Equipos de mecánicos',
+  talleres: 'Sucursales',
   facturacion: 'Facturación',
   reportes: 'Reportes',
 };
@@ -34,6 +40,9 @@ export default function Dashboard({ usuario, onLogout }) {
   const mecanicos = useStore((s) => s.mecanicos);
   const ordenes = useStore((s) => s.ordenes);
   const pagos = useStore((s) => s.pagos);
+  const talleres = useStore((s) => s.talleres);
+  const equipos = useStore((s) => s.equipos);
+  const agendamientos = useStore((s) => s.agendamientos);
 
   useEffect(() => {
     const recargar = () => cargarDatos().catch(() => {});
@@ -51,12 +60,18 @@ export default function Dashboard({ usuario, onLogout }) {
 
   const renderComponentView = () => {
     switch (currentView) {
+      case 'agenda':
+        return <AgendaView agendamientos={agendamientos} clientes={clientes} vehiculos={vehiculos} talleres={talleres} mecanicos={mecanicos} />;
       case 'clientes':
         return <ClientesView clientes={clientes} />;
       case 'vehiculos':
         return <VehiculosView vehiculos={vehiculos} clientes={clientes} />;
       case 'mecanicos':
-        return <MecanicosView mecanicos={mecanicos} />;
+        return <MecanicosView mecanicos={mecanicos} talleres={talleres} />;
+      case 'equipos':
+        return <EquiposView equipos={equipos} mecanicos={mecanicos} talleres={talleres} />;
+      case 'talleres':
+        return <TalleresView talleres={talleres} />;
       case 'facturacion':
         return <FacturacionView pagos={pagos} clientes={clientes} ordenes={ordenes} />;
       case 'reportes':
@@ -67,7 +82,7 @@ export default function Dashboard({ usuario, onLogout }) {
         );
       case 'ordenes':
       default:
-        return <OrdenesView ordenes={ordenes} clientes={clientes} vehiculos={vehiculos} mecanicos={mecanicos} />;
+        return <OrdenesView ordenes={ordenes} clientes={clientes} vehiculos={vehiculos} mecanicos={mecanicos} talleres={talleres} equipos={equipos} />;
     }
   };
 

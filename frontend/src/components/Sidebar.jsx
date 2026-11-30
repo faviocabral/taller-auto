@@ -4,9 +4,12 @@ export const Sidebar = ({ isSidebarOpen, currentView, onViewChange, onToggleSide
 
   const menuItems = [
     { id: 'ordenes', label: 'Tablero', icon: 'bi-kanban' },
+    { id: 'agenda', label: 'Agenda', icon: 'bi-calendar-check' },
     { id: 'clientes', label: 'Clientes', icon: 'bi-people' },
     { id: 'vehiculos', label: 'Vehículos', icon: 'bi-car-front' },
     { id: 'mecanicos', label: 'Mecánicos', icon: 'bi-person-gear' },
+    { id: 'equipos', label: 'Equipos', icon: 'bi-diagram-3' },
+    { id: 'talleres', label: 'Sucursales', icon: 'bi-shop' },
     { id: 'facturacion', label: 'Facturación', icon: 'bi-receipt' },
     { id: 'reportes', label: 'Reportes', icon: 'bi-bar-chart' },
   ];

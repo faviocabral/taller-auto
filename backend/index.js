@@ -147,16 +147,19 @@ const vehiculoOut = (v) => v && ({
 
 const mecanicoOut = (m) => m && ({
   id: m.id, nombre: m.nombre, apellido: m.apellido, telefono: m.telefono,
-  especialidad: m.especialidad, activo: m.activo,
+  especialidad: m.especialidad, activo: m.activo, tallerId: num(m.taller_id),
+  taller: m.taller_nombre ? { nombre: m.taller_nombre } : null,
 });
 
 const ordenOut = (o) => o && ({
   id: o.id, vehiculoId: num(o.vehiculo_id), clienteId: num(o.cliente_id),
-  mecanicoId: num(o.mecanico_id), estado: o.estado, motivo: o.motivo,
+  mecanicoId: num(o.mecanico_id), tallerId: num(o.taller_id),
+  agendamientoId: num(o.agendamiento_id),
+  estado: o.estado, motivo: o.motivo,
   kmIngreso: o.km_ingreso, prioridad: o.prioridad, observaciones: o.observaciones,
   fechaRecepcion: o.fecha_recepcion, fechaEntrega: o.fecha_entrega, creadoEn: o.creado_en,
   // joins opcionales
-  vehiculo: o.vehiculo, cliente: o.cliente, mecanico: o.mecanico,
+  vehiculo: o.vehiculo, cliente: o.cliente, mecanico: o.mecanico, taller: o.taller,
 });
 
 const itemOut = (i) => i && ({
@@ -172,7 +175,8 @@ const presupuestoOut = (p, items) => p && ({
 });
 
 const evidenciaOut = (e, url) => e && ({
-  id: e.id, ordenId: num(e.orden_id), tipo: e.tipo, descripcion: e.descripcion,
+  id: e.id, ordenId: num(e.orden_id), trabajoId: num(e.trabajo_id),
+  tipo: e.tipo, descripcion: e.descripcion,
   subidoPor: e.subido_por, creadoEn: e.creado_en, url,
 });
 
@@ -191,8 +195,60 @@ const seguimientoOut = (s) => s && ({
   creadoPor: s.creado_por, creadoEn: s.creado_en,
 });
 
+const tallerOut = (t) => t && ({
+  id: t.id, nombre: t.nombre, direccion: t.direccion, telefono: t.telefono,
+  activo: t.activo, creadoEn: t.creado_en,
+});
+
+const equipoOut = (e, miembros) => e && ({
+  id: e.id, tallerId: num(e.taller_id), nombre: e.nombre,
+  jefeId: num(e.jefe_id), activo: e.activo, creadoEn: e.creado_en,
+  jefe: e.jefe_nombre ? { nombre: e.jefe_nombre } : null,
+  taller: e.taller_nombre ? { nombre: e.taller_nombre } : null,
+  miembros: miembros || [],
+});
+
+const agendamientoOut = (a) => a && ({
+  id: a.id, clienteId: num(a.cliente_id), vehiculoId: num(a.vehiculo_id),
+  tallerId: num(a.taller_id), fechaHora: a.fecha_hora, motivo: a.motivo,
+  estado: a.estado, nota: a.nota, ordenId: num(a.orden_id),
+  creadoPor: a.creado_por, creadoEn: a.creado_en,
+  // joins opcionales
+  cliente: a.cliente, vehiculo: a.vehiculo, taller: a.taller,
+});
+
+const propietarioOut = (p) => p && ({
+  id: p.id, vehiculoId: num(p.vehiculo_id), clienteId: num(p.cliente_id),
+  desde: p.desde, hasta: p.hasta, nota: p.nota,
+  cliente: p.cliente_nombre ? { nombre: p.cliente_nombre } : null,
+});
+
+const trabajoOut = (t) => t && ({
+  id: t.id, ordenId: num(t.orden_id), mecanicoId: num(t.mecanico_id),
+  equipoId: num(t.equipo_id), descripcion: t.descripcion, estado: t.estado,
+  orden: t.orden, iniciadoEn: t.iniciado_en, terminadoEn: t.terminado_en,
+  creadoEn: t.creado_en,
+  mecanico: t.mecanico_nombre ? { nombre: t.mecanico_nombre } : null,
+  equipo: t.equipo_nombre ? { nombre: t.equipo_nombre } : null,
+});
+
+const eventoOut = (e) => e && ({
+  id: e.id, trabajoId: num(e.trabajo_id), mecanicoId: num(e.mecanico_id),
+  evento: e.evento, nota: e.nota, creadoEn: e.creado_en,
+  mecanico: e.mecanico_nombre ? { nombre: e.mecanico_nombre } : null,
+});
+
 const ESTADOS_ORDEN = ['recepcion', 'presupuesto', 'aprobado', 'en_trabajo', 'pausado', 'terminado', 'entregado', 'cancelado'];
 const ACTIVAS = ['recepcion', 'presupuesto', 'aprobado', 'en_trabajo', 'pausado', 'terminado'];
+const ESTADOS_AGENDA = ['pendiente', 'confirmado', 'cancelado', 'completado', 'ausente'];
+
+// Máquina de estados de un trabajo: evento → estados válidos de origen / estado destino
+const EVENTOS_TRABAJO = {
+  inicio: { desde: ['pendiente'], a: 'en_curso', texto: 'iniciado' },
+  pausa: { desde: ['en_curso'], a: 'pausado', texto: 'pausado' },
+  reanudar: { desde: ['pausado'], a: 'en_curso', texto: 'reanudado' },
+  fin: { desde: ['en_curso', 'pausado'], a: 'terminado', texto: 'terminado' },
+};
 
 async function registrarSeguimiento(ordenId, estado, nota, creadoPor = 'staff') {
   await db('orden_seguimiento').insert({ orden_id: ordenId, estado, nota: nota || null, creado_por: creadoPor });
@@ -203,17 +259,93 @@ async function ordenesConJoin(query) {
     .leftJoin('vehiculos', 'ordenes.vehiculo_id', 'vehiculos.id')
     .leftJoin('clientes', 'ordenes.cliente_id', 'clientes.id')
     .leftJoin('mecanicos', 'ordenes.mecanico_id', 'mecanicos.id')
+    .leftJoin('talleres', 'ordenes.taller_id', 'talleres.id')
     .select('ordenes.*',
       db.raw("vehiculos.marca || ' ' || vehiculos.modelo as vehiculo_nombre"),
       'vehiculos.patente as vehiculo_patente',
       db.raw("clientes.nombre || ' ' || clientes.apellido as cliente_nombre"),
-      db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"));
+      db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"),
+      'talleres.nombre as taller_nombre');
   return rows.map((o) => ordenOut({
     ...o,
     vehiculo: o.vehiculo_nombre ? { nombre: o.vehiculo_nombre, patente: o.vehiculo_patente } : null,
     cliente: o.cliente_nombre ? { nombre: o.cliente_nombre } : null,
     mecanico: o.mecanico_nombre ? { nombre: o.mecanico_nombre } : null,
+    taller: o.taller_nombre ? { nombre: o.taller_nombre } : null,
   }));
+}
+
+async function agendamientosConJoin(query) {
+  const rows = await query
+    .leftJoin('clientes', 'agendamientos.cliente_id', 'clientes.id')
+    .leftJoin('vehiculos', 'agendamientos.vehiculo_id', 'vehiculos.id')
+    .leftJoin('talleres', 'agendamientos.taller_id', 'talleres.id')
+    .select('agendamientos.*',
+      db.raw("clientes.nombre || ' ' || clientes.apellido as cliente_nombre"),
+      db.raw("vehiculos.marca || ' ' || vehiculos.modelo as vehiculo_nombre"),
+      'vehiculos.patente as vehiculo_patente',
+      'talleres.nombre as taller_nombre');
+  return rows.map((a) => agendamientoOut({
+    ...a,
+    cliente: a.cliente_nombre ? { nombre: a.cliente_nombre } : null,
+    vehiculo: a.vehiculo_nombre ? { nombre: a.vehiculo_nombre, patente: a.vehiculo_patente } : null,
+    taller: a.taller_nombre ? { nombre: a.taller_nombre } : null,
+  }));
+}
+
+// Cierra el propietario vigente, registra el nuevo y actualiza el vehículo (atómico)
+async function transferirPropiedad(vehiculo, clienteId, nota = null) {
+  return db.transaction(async (trx) => {
+    await trx('vehiculo_propietarios')
+      .where({ vehiculo_id: vehiculo.id }).whereNull('hasta')
+      .update({ hasta: new Date() });
+    await trx('vehiculo_propietarios').insert({
+      vehiculo_id: vehiculo.id, cliente_id: clienteId, nota });
+    const [v] = await trx('vehiculos').where({ id: vehiculo.id })
+      .update({ cliente_id: clienteId }).returning('*');
+    return v;
+  });
+}
+
+// ¿El mecánico puede tocar la orden? (mecánico directo o con trabajo/equipo asignado)
+async function mecanicoAsignado(orden, mecanicoId) {
+  if (!mecanicoId) return false;
+  if (Number(orden.mecanico_id) === Number(mecanicoId)) return true;
+  const t = await db('orden_trabajos')
+    .where('orden_trabajos.orden_id', orden.id)
+    .where(function () {
+      this.where('orden_trabajos.mecanico_id', mecanicoId)
+        .orWhereIn('orden_trabajos.equipo_id',
+          db('equipo_miembros').where({ mecanico_id: mecanicoId }).select('equipo_id'));
+    })
+    .first('orden_trabajos.id');
+  return !!t;
+}
+
+// ¿El mecánico es dueño del trabajo? (asignado a él o a un equipo donde es miembro)
+async function mecanicoAsignadoATrabajo(trabajo, mecanicoId) {
+  if (!mecanicoId) return false;
+  if (Number(trabajo.mecanico_id) === Number(mecanicoId)) return true;
+  if (!trabajo.equipo_id) return false;
+  const m = await db('equipo_miembros')
+    .where({ equipo_id: trabajo.equipo_id, mecanico_id: mecanicoId }).first();
+  return !!m;
+}
+
+async function miembrosDe(equipoId) {
+  const rows = await db('equipo_miembros')
+    .join('mecanicos', 'equipo_miembros.mecanico_id', 'mecanicos.id')
+    .where('equipo_miembros.equipo_id', equipoId)
+    .select('mecanicos.id', 'mecanicos.nombre', 'mecanicos.apellido');
+  return rows.map((m) => ({ id: m.id, nombre: `${m.nombre} ${m.apellido}` }));
+}
+
+async function setMiembros(equipoId, lista) {
+  await db('equipo_miembros').where({ equipo_id: equipoId }).del();
+  const ids = [...new Set((lista || []).map(Number).filter(Boolean))];
+  if (ids.length) {
+    await db('equipo_miembros').insert(ids.map((mecanico_id) => ({ equipo_id: equipoId, mecanico_id })));
+  }
 }
 
 // ---------- Clientes ----------
@@ -305,13 +437,15 @@ app.post('/api/vehiculos', verificarToken, soloStaff, async (req, res) => {
     anio: anio || null, patente: patente?.trim() || null, color: color?.trim() || null,
     chasis: chasis?.trim() || null, km: km || null,
   }).returning('*');
+  await db('vehiculo_propietarios').insert({ vehiculo_id: row.id, cliente_id: row.cliente_id });
   res.status(201).json(vehiculoOut(row));
 });
 
 app.put('/api/vehiculos/:id', verificarToken, soloStaff, async (req, res) => {
   const { clienteId, marca, modelo, anio, patente, color, chasis, km } = req.body || {};
+  const actual = await db('vehiculos').where({ id: req.params.id }).first();
+  if (!actual) return res.status(404).json({ error: 'Vehículo no encontrado' });
   const data = {};
-  if (clienteId !== undefined) data.cliente_id = clienteId;
   if (marca !== undefined) data.marca = marca.trim();
   if (modelo !== undefined) data.modelo = modelo.trim();
   if (anio !== undefined) data.anio = anio || null;
@@ -319,8 +453,16 @@ app.put('/api/vehiculos/:id', verificarToken, soloStaff, async (req, res) => {
   if (color !== undefined) data.color = color?.trim() || null;
   if (chasis !== undefined) data.chasis = chasis?.trim() || null;
   if (km !== undefined) data.km = km || null;
-  const [row] = await db('vehiculos').where({ id: req.params.id }).update(data).returning('*');
-  if (!row) return res.status(404).json({ error: 'Vehículo no encontrado' });
+  if (Object.keys(data).length)
+    await db('vehiculos').where({ id: actual.id }).update(data);
+  // Cambio de dueño → queda en el historial de propietarios
+  if (clienteId !== undefined && Number(clienteId) !== Number(actual.cliente_id)) {
+    const cliente = await db('clientes').where({ id: clienteId }).first();
+    if (!cliente) return res.status(404).json({ error: 'Cliente no encontrado' });
+    const v = await transferirPropiedad(actual, clienteId);
+    return res.json(vehiculoOut(v));
+  }
+  const row = await db('vehiculos').where({ id: actual.id }).first();
   res.json(vehiculoOut(row));
 });
 
@@ -328,6 +470,29 @@ app.delete('/api/vehiculos/:id', verificarToken, soloStaff, async (req, res) => 
   const n = await db('vehiculos').where({ id: req.params.id }).del();
   if (!n) return res.status(404).json({ error: 'Vehículo no encontrado' });
   res.json({ ok: true });
+});
+
+// Transferencia explícita de propiedad (con nota) + historial
+app.post('/api/vehiculos/:id/transferir', verificarToken, soloStaff, async (req, res) => {
+  const { clienteId, nota } = req.body || {};
+  const vehiculo = await db('vehiculos').where({ id: req.params.id }).first();
+  if (!vehiculo) return res.status(404).json({ error: 'Vehículo no encontrado' });
+  const cliente = await db('clientes').where({ id: clienteId }).first();
+  if (!cliente) return res.status(404).json({ error: 'Cliente no encontrado' });
+  if (Number(vehiculo.cliente_id) === Number(clienteId))
+    return res.status(409).json({ error: 'El vehículo ya pertenece a ese cliente' });
+  const row = await transferirPropiedad(vehiculo, clienteId, nota?.trim() || null);
+  res.json(vehiculoOut(row));
+});
+
+app.get('/api/vehiculos/:id/propietarios', verificarToken, soloStaff, async (req, res) => {
+  const rows = await db('vehiculo_propietarios')
+    .leftJoin('clientes', 'vehiculo_propietarios.cliente_id', 'clientes.id')
+    .where('vehiculo_propietarios.vehiculo_id', req.params.id)
+    .select('vehiculo_propietarios.*',
+      db.raw("clientes.nombre || ' ' || clientes.apellido as cliente_nombre"))
+    .orderBy('vehiculo_propietarios.id', 'desc');
+  res.json(rows.map(propietarioOut));
 });
 
 // OCR de documento del vehículo (habilitación/cédula) — devuelve campos sugeridos
@@ -340,30 +505,35 @@ app.post('/api/vehiculos/leer-doc', verificarToken, soloStaff, upload.single('ar
 
 // ---------- Mecánicos ----------
 app.get('/api/mecanicos', verificarToken, soloStaff, async (_req, res) => {
-  const rows = await db('mecanicos').orderBy('apellido').orderBy('nombre');
+  const rows = await db('mecanicos')
+    .leftJoin('talleres', 'mecanicos.taller_id', 'talleres.id')
+    .select('mecanicos.*', 'talleres.nombre as taller_nombre')
+    .orderBy('apellido').orderBy('nombre');
   const accesos = await db('usuarios').whereNotNull('mecanico_id').select('mecanico_id', 'usuario');
   const mapa = new Map(accesos.map((a) => [Number(a.mecanico_id), a.usuario]));
   res.json(rows.map((m) => ({ ...mecanicoOut(m), accesoUsuario: mapa.get(Number(m.id)) || null })));
 });
 
 app.post('/api/mecanicos', verificarToken, soloStaff, async (req, res) => {
-  const { nombre, apellido, telefono, especialidad } = req.body || {};
+  const { nombre, apellido, telefono, especialidad, tallerId } = req.body || {};
   if (!nombre?.trim() || !apellido?.trim()) return res.status(400).json({ error: 'Nombre y apellido requeridos' });
   const [row] = await db('mecanicos').insert({
     nombre: nombre.trim(), apellido: apellido.trim(),
     telefono: telefono?.trim() || null, especialidad: especialidad?.trim() || null,
+    taller_id: tallerId || null,
   }).returning('*');
   res.status(201).json(mecanicoOut(row));
 });
 
 app.put('/api/mecanicos/:id', verificarToken, soloStaff, async (req, res) => {
-  const { nombre, apellido, telefono, especialidad, activo } = req.body || {};
+  const { nombre, apellido, telefono, especialidad, activo, tallerId } = req.body || {};
   const data = {};
   if (nombre !== undefined) data.nombre = nombre.trim();
   if (apellido !== undefined) data.apellido = apellido.trim();
   if (telefono !== undefined) data.telefono = telefono?.trim() || null;
   if (especialidad !== undefined) data.especialidad = especialidad?.trim() || null;
   if (activo !== undefined) data.activo = !!activo;
+  if (tallerId !== undefined) data.taller_id = tallerId || null;
   const [row] = await db('mecanicos').where({ id: req.params.id }).update(data).returning('*');
   if (!row) return res.status(404).json({ error: 'Mecánico no encontrado' });
   res.json(mecanicoOut(row));
@@ -397,6 +567,86 @@ app.post('/api/mecanicos/:id/acceso', verificarToken, soloStaff, async (req, res
   res.status(201).json({ ok: true });
 });
 
+// ---------- Talleres (sucursales) ----------
+// GET abierto a todos los roles: el cliente lo necesita para elegir sucursal al agendar
+app.get('/api/talleres', verificarToken, async (_req, res) => {
+  const rows = await db('talleres').orderBy('id');
+  res.json(rows.map(tallerOut));
+});
+
+app.post('/api/talleres', verificarToken, soloStaff, async (req, res) => {
+  const { nombre, direccion, telefono } = req.body || {};
+  if (!nombre?.trim()) return res.status(400).json({ error: 'Nombre requerido' });
+  const [row] = await db('talleres').insert({
+    nombre: nombre.trim(), direccion: direccion?.trim() || null, telefono: telefono?.trim() || null,
+  }).returning('*');
+  res.status(201).json(tallerOut(row));
+});
+
+app.put('/api/talleres/:id', verificarToken, soloStaff, async (req, res) => {
+  const { nombre, direccion, telefono, activo } = req.body || {};
+  const data = {};
+  if (nombre !== undefined) data.nombre = nombre.trim();
+  if (direccion !== undefined) data.direccion = direccion?.trim() || null;
+  if (telefono !== undefined) data.telefono = telefono?.trim() || null;
+  if (activo !== undefined) data.activo = !!activo;
+  const [row] = await db('talleres').where({ id: req.params.id }).update(data).returning('*');
+  if (!row) return res.status(404).json({ error: 'Taller no encontrado' });
+  res.json(tallerOut(row));
+});
+
+app.delete('/api/talleres/:id', verificarToken, soloStaff, async (req, res) => {
+  const n = await db('talleres').where({ id: req.params.id }).del();
+  if (!n) return res.status(404).json({ error: 'Taller no encontrado' });
+  res.json({ ok: true });
+});
+
+// ---------- Equipos de mecánicos (grupo + jefe) ----------
+app.get('/api/equipos', verificarToken, soloStaff, async (_req, res) => {
+  const rows = await db('equipos')
+    .leftJoin('mecanicos', 'equipos.jefe_id', 'mecanicos.id')
+    .leftJoin('talleres', 'equipos.taller_id', 'talleres.id')
+    .select('equipos.*',
+      db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as jefe_nombre"),
+      'talleres.nombre as taller_nombre')
+    .orderBy('equipos.id');
+  const miembros = await db('equipo_miembros')
+    .join('mecanicos', 'equipo_miembros.mecanico_id', 'mecanicos.id')
+    .select('equipo_miembros.equipo_id', 'mecanicos.id', 'mecanicos.nombre', 'mecanicos.apellido');
+  const mapa = {};
+  for (const m of miembros) (mapa[m.equipo_id] ||= []).push({ id: m.id, nombre: `${m.nombre} ${m.apellido}` });
+  res.json(rows.map((e) => equipoOut(e, mapa[e.id] || [])));
+});
+
+app.post('/api/equipos', verificarToken, soloStaff, async (req, res) => {
+  const { nombre, tallerId, jefeId, miembros } = req.body || {};
+  if (!nombre?.trim()) return res.status(400).json({ error: 'Nombre requerido' });
+  const [row] = await db('equipos').insert({
+    nombre: nombre.trim(), taller_id: tallerId || null, jefe_id: jefeId || null,
+  }).returning('*');
+  if (Array.isArray(miembros)) await setMiembros(row.id, miembros);
+  res.status(201).json(equipoOut(row, await miembrosDe(row.id)));
+});
+
+app.put('/api/equipos/:id', verificarToken, soloStaff, async (req, res) => {
+  const { nombre, tallerId, jefeId, activo, miembros } = req.body || {};
+  const data = {};
+  if (nombre !== undefined) data.nombre = nombre.trim();
+  if (tallerId !== undefined) data.taller_id = tallerId || null;
+  if (jefeId !== undefined) data.jefe_id = jefeId || null;
+  if (activo !== undefined) data.activo = !!activo;
+  const [row] = await db('equipos').where({ id: req.params.id }).update(data).returning('*');
+  if (!row) return res.status(404).json({ error: 'Equipo no encontrado' });
+  if (Array.isArray(miembros)) await setMiembros(row.id, miembros);
+  res.json(equipoOut(row, await miembrosDe(row.id)));
+});
+
+app.delete('/api/equipos/:id', verificarToken, soloStaff, async (req, res) => {
+  const n = await db('equipos').where({ id: req.params.id }).del();
+  if (!n) return res.status(404).json({ error: 'Equipo no encontrado' });
+  res.json({ ok: true });
+});
+
 // ---------- Órdenes de trabajo ----------
 app.get('/api/ordenes', verificarToken, soloStaff, async (req, res) => {
   let q = db('ordenes');
@@ -407,13 +657,14 @@ app.get('/api/ordenes', verificarToken, soloStaff, async (req, res) => {
 });
 
 app.post('/api/ordenes', verificarToken, soloStaff, async (req, res) => {
-  const { vehiculoId, mecanicoId, motivo, kmIngreso, prioridad, observaciones } = req.body || {};
+  const { vehiculoId, mecanicoId, tallerId, motivo, kmIngreso, prioridad, observaciones } = req.body || {};
   if (!vehiculoId) return res.status(400).json({ error: 'Vehículo requerido' });
   const vehiculo = await db('vehiculos').where({ id: vehiculoId }).first();
   if (!vehiculo) return res.status(404).json({ error: 'Vehículo no encontrado' });
   const [row] = await db('ordenes').insert({
     vehiculo_id: vehiculoId, cliente_id: vehiculo.cliente_id,
-    mecanico_id: mecanicoId || null, motivo: motivo?.trim() || null,
+    mecanico_id: mecanicoId || null, taller_id: tallerId || null,
+    motivo: motivo?.trim() || null,
     km_ingreso: kmIngreso || null, prioridad: prioridad || 'normal',
     observaciones: observaciones?.trim() || null, estado: 'recepcion',
   }).returning('*');
@@ -422,7 +673,7 @@ app.post('/api/ordenes', verificarToken, soloStaff, async (req, res) => {
 });
 
 app.put('/api/ordenes/:id', verificarToken, soloStaff, async (req, res) => {
-  const { vehiculoId, mecanicoId, motivo, kmIngreso, prioridad, observaciones } = req.body || {};
+  const { vehiculoId, mecanicoId, tallerId, motivo, kmIngreso, prioridad, observaciones } = req.body || {};
   const data = {};
   if (vehiculoId !== undefined) {
     const vehiculo = await db('vehiculos').where({ id: vehiculoId }).first();
@@ -431,6 +682,7 @@ app.put('/api/ordenes/:id', verificarToken, soloStaff, async (req, res) => {
     data.cliente_id = vehiculo.cliente_id;
   }
   if (mecanicoId !== undefined) data.mecanico_id = mecanicoId || null;
+  if (tallerId !== undefined) data.taller_id = tallerId || null;
   if (motivo !== undefined) data.motivo = motivo?.trim() || null;
   if (kmIngreso !== undefined) data.km_ingreso = kmIngreso || null;
   if (prioridad !== undefined) data.prioridad = prioridad;
@@ -448,7 +700,7 @@ app.put('/api/ordenes/:id/estado', verificarToken, async (req, res) => {
   if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
   // mecánico solo puede tocar sus órdenes y solo entre estados de trabajo
   if (req.usuario.rol === 'mecanico') {
-    if (Number(orden.mecanico_id) !== Number(req.usuario.mecanicoId))
+    if (!(await mecanicoAsignado(orden, req.usuario.mecanicoId)))
       return res.status(403).json({ error: 'No es tu orden' });
     if (!['en_trabajo', 'pausado', 'terminado'].includes(estado))
       return res.status(403).json({ error: 'Estado no permitido para mecánico' });
@@ -487,11 +739,187 @@ app.post('/api/ordenes/:id/nota', verificarToken, async (req, res) => {
   const orden = await db('ordenes').where({ id: req.params.id }).first();
   if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
   const quien = req.usuario.rol === 'mecanico' ? 'mecanico' : req.usuario.rol === 'cliente' ? 'cliente' : 'staff';
-  if (quien === 'mecanico' && Number(orden.mecanico_id) !== Number(req.usuario.mecanicoId))
+  if (quien === 'mecanico' && !(await mecanicoAsignado(orden, req.usuario.mecanicoId)))
     return res.status(403).json({ error: 'No es tu orden' });
   if (quien === 'cliente') return res.status(403).json({ error: 'Sin permisos' });
   await registrarSeguimiento(orden.id, orden.estado, nota.trim(), quien);
   res.status(201).json({ ok: true });
+});
+
+// ---------- Agendamientos (turnos) ----------
+app.get('/api/agendamientos', verificarToken, soloStaff, async (req, res) => {
+  let q = db('agendamientos');
+  if (req.query.estado) q = q.where('agendamientos.estado', req.query.estado);
+  if (req.query.clienteId) q = q.where('agendamientos.cliente_id', req.query.clienteId);
+  if (req.query.desde) q = q.where('agendamientos.fecha_hora', '>=', req.query.desde);
+  if (req.query.hasta) q = q.where('agendamientos.fecha_hora', '<=', req.query.hasta);
+  res.json(await agendamientosConJoin(q.orderBy('agendamientos.fecha_hora', 'desc')));
+});
+
+app.post('/api/agendamientos', verificarToken, soloStaff, async (req, res) => {
+  const { clienteId, vehiculoId, tallerId, fechaHora, motivo, nota } = req.body || {};
+  if (!clienteId || !vehiculoId || !fechaHora)
+    return res.status(400).json({ error: 'Cliente, vehículo y fecha/hora requeridos' });
+  const vehiculo = await db('vehiculos').where({ id: vehiculoId }).first();
+  if (!vehiculo || Number(vehiculo.cliente_id) !== Number(clienteId))
+    return res.status(400).json({ error: 'Ese vehículo no pertenece al cliente' });
+  const [row] = await db('agendamientos').insert({
+    cliente_id: clienteId, vehiculo_id: vehiculoId, taller_id: tallerId || null,
+    fecha_hora: fechaHora, motivo: motivo?.trim() || null, nota: nota?.trim() || null,
+    estado: 'confirmado', creado_por: 'staff',
+  }).returning('*');
+  res.status(201).json(agendamientoOut(row));
+});
+
+app.put('/api/agendamientos/:id', verificarToken, soloStaff, async (req, res) => {
+  const a = await db('agendamientos').where({ id: req.params.id }).first();
+  if (!a) return res.status(404).json({ error: 'Agendamiento no encontrado' });
+  const { vehiculoId, tallerId, fechaHora, motivo, nota } = req.body || {};
+  const data = {};
+  if (vehiculoId !== undefined) {
+    const vehiculo = await db('vehiculos').where({ id: vehiculoId }).first();
+    if (!vehiculo || Number(vehiculo.cliente_id) !== Number(a.cliente_id))
+      return res.status(400).json({ error: 'Ese vehículo no pertenece al cliente' });
+    data.vehiculo_id = vehiculoId;
+  }
+  if (tallerId !== undefined) data.taller_id = tallerId || null;
+  if (fechaHora !== undefined) data.fecha_hora = fechaHora;
+  if (motivo !== undefined) data.motivo = motivo?.trim() || null;
+  if (nota !== undefined) data.nota = nota?.trim() || null;
+  const [row] = await db('agendamientos').where({ id: a.id }).update(data).returning('*');
+  res.json(agendamientoOut(row));
+});
+
+// confirmar | cancelar | ausente | pendiente (completado se setea al recepcionar)
+app.put('/api/agendamientos/:id/estado', verificarToken, soloStaff, async (req, res) => {
+  const { estado, nota } = req.body || {};
+  if (!['pendiente', 'confirmado', 'cancelado', 'ausente'].includes(estado))
+    return res.status(400).json({ error: 'Estado inválido' });
+  const data = { estado };
+  if (nota !== undefined) data.nota = nota?.trim() || null;
+  const [row] = await db('agendamientos').where({ id: req.params.id }).update(data).returning('*');
+  if (!row) return res.status(404).json({ error: 'Agendamiento no encontrado' });
+  res.json(agendamientoOut(row));
+});
+
+// El turno llega al taller → genera la orden de trabajo vinculada
+app.post('/api/agendamientos/:id/recepcionar', verificarToken, soloStaff, async (req, res) => {
+  const a = await db('agendamientos').where({ id: req.params.id }).first();
+  if (!a) return res.status(404).json({ error: 'Agendamiento no encontrado' });
+  if (a.estado === 'completado') return res.status(409).json({ error: 'El turno ya fue recepcionado' });
+  if (a.estado === 'cancelado') return res.status(409).json({ error: 'El turno está cancelado' });
+  const { mecanicoId, kmIngreso, prioridad, observaciones } = req.body || {};
+  const [orden] = await db('ordenes').insert({
+    vehiculo_id: a.vehiculo_id, cliente_id: a.cliente_id,
+    mecanico_id: mecanicoId || null, taller_id: a.taller_id, agendamiento_id: a.id,
+    motivo: a.motivo, km_ingreso: kmIngreso || null, prioridad: prioridad || 'normal',
+    observaciones: observaciones?.trim() || null, estado: 'recepcion',
+  }).returning('*');
+  await db('agendamientos').where({ id: a.id }).update({ estado: 'completado', orden_id: orden.id });
+  await registrarSeguimiento(orden.id, 'recepcion',
+    `Ingreso por agendamiento #${a.id}${a.motivo ? `: ${a.motivo}` : ''}`);
+  res.status(201).json(ordenOut(orden));
+});
+
+// ---------- Trabajos de la orden (asignados a mecánico o equipo) ----------
+app.get('/api/ordenes/:id/trabajos', verificarToken, async (req, res) => {
+  const orden = await db('ordenes').where({ id: req.params.id }).first();
+  if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
+  if (req.usuario.rol === 'cliente' && Number(orden.cliente_id) !== Number(req.usuario.clienteId))
+    return res.status(403).json({ error: 'No es tu orden' });
+  let q = db('orden_trabajos').where('orden_trabajos.orden_id', orden.id);
+  // el mecánico solo ve sus trabajos (directos o vía equipo)
+  if (req.usuario.rol === 'mecanico') {
+    q = q.where(function () {
+      this.where('orden_trabajos.mecanico_id', req.usuario.mecanicoId)
+        .orWhereIn('orden_trabajos.equipo_id',
+          db('equipo_miembros').where({ mecanico_id: req.usuario.mecanicoId }).select('equipo_id'));
+    });
+  }
+  const rows = await q
+    .leftJoin('mecanicos', 'orden_trabajos.mecanico_id', 'mecanicos.id')
+    .leftJoin('equipos', 'orden_trabajos.equipo_id', 'equipos.id')
+    .select('orden_trabajos.*',
+      db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"),
+      'equipos.nombre as equipo_nombre')
+    .orderBy('orden_trabajos.orden').orderBy('orden_trabajos.id');
+  res.json(rows.map(trabajoOut));
+});
+
+app.post('/api/ordenes/:id/trabajos', verificarToken, soloStaff, async (req, res) => {
+  const orden = await db('ordenes').where({ id: req.params.id }).first();
+  if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
+  const { descripcion, mecanicoId, equipoId, orden: pos } = req.body || {};
+  if (!descripcion?.trim()) return res.status(400).json({ error: 'Descripción requerida' });
+  const [row] = await db('orden_trabajos').insert({
+    orden_id: orden.id, descripcion: descripcion.trim(),
+    mecanico_id: mecanicoId || null, equipo_id: equipoId || null, orden: pos || 0,
+  }).returning('*');
+  res.status(201).json(trabajoOut(row));
+});
+
+app.put('/api/trabajos/:id', verificarToken, soloStaff, async (req, res) => {
+  const { descripcion, mecanicoId, equipoId, orden: pos } = req.body || {};
+  const data = {};
+  if (descripcion !== undefined) data.descripcion = descripcion.trim();
+  if (mecanicoId !== undefined) data.mecanico_id = mecanicoId || null;
+  if (equipoId !== undefined) data.equipo_id = equipoId || null;
+  if (pos !== undefined) data.orden = pos;
+  const [row] = await db('orden_trabajos').where({ id: req.params.id }).update(data).returning('*');
+  if (!row) return res.status(404).json({ error: 'Trabajo no encontrado' });
+  res.json(trabajoOut(row));
+});
+
+app.delete('/api/trabajos/:id', verificarToken, soloStaff, async (req, res) => {
+  const n = await db('orden_trabajos').where({ id: req.params.id }).del();
+  if (!n) return res.status(404).json({ error: 'Trabajo no encontrado' });
+  res.json({ ok: true });
+});
+
+// Bitácora de tiempos de un trabajo
+app.get('/api/trabajos/:id/eventos', verificarToken, async (req, res) => {
+  const trabajo = await db('orden_trabajos').where({ id: req.params.id }).first();
+  if (!trabajo) return res.status(404).json({ error: 'Trabajo no encontrado' });
+  const orden = await db('ordenes').where({ id: trabajo.orden_id }).first();
+  if (req.usuario.rol === 'cliente' && Number(orden.cliente_id) !== Number(req.usuario.clienteId))
+    return res.status(403).json({ error: 'No es tu orden' });
+  if (req.usuario.rol === 'mecanico' && !(await mecanicoAsignado(orden, req.usuario.mecanicoId)))
+    return res.status(403).json({ error: 'No es tu orden' });
+  const rows = await db('trabajo_eventos')
+    .leftJoin('mecanicos', 'trabajo_eventos.mecanico_id', 'mecanicos.id')
+    .where('trabajo_eventos.trabajo_id', trabajo.id)
+    .select('trabajo_eventos.*',
+      db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"))
+    .orderBy('trabajo_eventos.id', 'desc');
+  res.json(rows.map(eventoOut));
+});
+
+// El mecánico marca inicio / pausa / reanudar / fin → mueve el trabajo y deja registro
+app.post('/api/trabajos/:id/evento', verificarToken, async (req, res) => {
+  const { evento, nota } = req.body || {};
+  const tr = EVENTOS_TRABAJO[evento];
+  if (!tr) return res.status(400).json({ error: 'Evento inválido (inicio | pausa | reanudar | fin)' });
+  const trabajo = await db('orden_trabajos').where({ id: req.params.id }).first();
+  if (!trabajo) return res.status(404).json({ error: 'Trabajo no encontrado' });
+  if (req.usuario.rol === 'cliente') return res.status(403).json({ error: 'Sin permisos' });
+  if (req.usuario.rol === 'mecanico' && !(await mecanicoAsignadoATrabajo(trabajo, req.usuario.mecanicoId)))
+    return res.status(403).json({ error: 'No es tu trabajo' });
+  if (!tr.desde.includes(trabajo.estado))
+    return res.status(409).json({ error: `No se puede '${evento}' un trabajo en estado '${trabajo.estado}'` });
+  const ahora = new Date();
+  const data = { estado: tr.a };
+  if (evento === 'inicio' && !trabajo.iniciado_en) data.iniciado_en = ahora;
+  if (evento === 'fin') data.terminado_en = ahora;
+  const [row] = await db('orden_trabajos').where({ id: trabajo.id }).update(data).returning('*');
+  await db('trabajo_eventos').insert({
+    trabajo_id: trabajo.id, mecanico_id: req.usuario.mecanicoId || trabajo.mecanico_id,
+    evento, nota: nota?.trim() || null,
+  });
+  const orden = await db('ordenes').where({ id: trabajo.orden_id }).first();
+  await registrarSeguimiento(orden.id, orden.estado,
+    `Trabajo «${trabajo.descripcion}» ${tr.texto}${nota?.trim() ? `: ${nota.trim()}` : ''}`,
+    req.usuario.rol === 'mecanico' ? 'mecanico' : 'staff');
+  res.json(trabajoOut(row));
 });
 
 // ---------- Presupuestos ----------
@@ -583,15 +1011,23 @@ app.post('/api/ordenes/:id/evidencias', verificarToken, upload.single('archivo')
   if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
   if (!req.file) return res.status(400).json({ error: 'Archivo requerido' });
   const quien = req.usuario.rol === 'mecanico' ? 'mecanico' : 'staff';
-  if (quien === 'mecanico' && Number(orden.mecanico_id) !== Number(req.usuario.mecanicoId))
+  if (quien === 'mecanico' && !(await mecanicoAsignado(orden, req.usuario.mecanicoId)))
     return res.status(403).json({ error: 'No es tu orden' });
   if (req.usuario.rol === 'cliente') return res.status(403).json({ error: 'Sin permisos' });
   const tipo = ['recepcion', 'trabajo', 'entrega'].includes(req.body?.tipo) ? req.body.tipo : 'trabajo';
+  let trabajoId = null;
+  if (req.body?.trabajoId) {
+    const trabajo = await db('orden_trabajos').where({ id: req.body.trabajoId }).first();
+    if (!trabajo || Number(trabajo.orden_id) !== Number(orden.id))
+      return res.status(400).json({ error: 'Ese trabajo no pertenece a la orden' });
+    trabajoId = trabajo.id;
+  }
   const ext = (req.file.originalname.split('.').pop() || 'jpg').toLowerCase();
   const ruta = `ordenes/${orden.id}/${tipo}-${Date.now()}.${ext}`;
   await r2Subir(ruta, req.file.buffer, req.file.mimetype);
   const [row] = await db('evidencias').insert({
-    orden_id: orden.id, tipo, ruta, descripcion: req.body?.descripcion?.trim() || null, subido_por: quien,
+    orden_id: orden.id, trabajo_id: trabajoId, tipo, ruta,
+    descripcion: req.body?.descripcion?.trim() || null, subido_por: quien,
   }).returning('*');
   res.status(201).json(evidenciaOut(row, await r2UrlFirmada(ruta)));
 });
@@ -737,7 +1173,35 @@ app.get('/api/cliente/resumen', verificarToken, soloCliente, async (req, res) =>
         .map(async (e) => evidenciaOut(e, await r2UrlFirmada(e.ruta))));
   }
   const pagos = (await db('pagos').where({ cliente_id: clienteId }).orderBy('id', 'desc')).map(pagoOut);
-  res.json({ vehiculos, ordenes, ordenActiva: activa, presupuesto, seguimiento, evidencias, pagos });
+  const agendamientos = await agendamientosConJoin(
+    db('agendamientos').where('agendamientos.cliente_id', clienteId)
+      .orderBy('agendamientos.fecha_hora', 'desc').limit(20));
+  res.json({ vehiculos, ordenes, ordenActiva: activa, presupuesto, seguimiento, evidencias, pagos, agendamientos });
+});
+
+// El cliente pide un turno con uno de sus vehículos
+app.post('/api/cliente/agendamiento', verificarToken, soloCliente, async (req, res) => {
+  const { vehiculoId, tallerId, fechaHora, motivo } = req.body || {};
+  if (!vehiculoId || !fechaHora)
+    return res.status(400).json({ error: 'Vehículo y fecha/hora requeridos' });
+  const vehiculo = await db('vehiculos').where({ id: vehiculoId }).first();
+  if (!vehiculo || Number(vehiculo.cliente_id) !== Number(req.usuario.clienteId))
+    return res.status(404).json({ error: 'Vehículo no encontrado' });
+  const [row] = await db('agendamientos').insert({
+    cliente_id: req.usuario.clienteId, vehiculo_id: vehiculoId, taller_id: tallerId || null,
+    fecha_hora: fechaHora, motivo: motivo?.trim() || null, creado_por: 'cliente',
+  }).returning('*');
+  res.status(201).json(agendamientoOut(row));
+});
+
+app.post('/api/cliente/agendamientos/:id/cancelar', verificarToken, soloCliente, async (req, res) => {
+  const a = await db('agendamientos').where({ id: req.params.id }).first();
+  if (!a || Number(a.cliente_id) !== Number(req.usuario.clienteId))
+    return res.status(404).json({ error: 'Agendamiento no encontrado' });
+  if (!['pendiente', 'confirmado'].includes(a.estado))
+    return res.status(409).json({ error: 'No se puede cancelar este turno' });
+  const [row] = await db('agendamientos').where({ id: a.id }).update({ estado: 'cancelado' }).returning('*');
+  res.json(agendamientoOut(row));
 });
 
 // Evidencias de una orden propia (incluye historial)
@@ -820,11 +1284,49 @@ Pregunta del cliente: ${pregunta.trim()}`,
 });
 
 // ---------- Pantalla del MECÁNICO ----------
+// Órdenes donde es mecánico directo o tiene trabajos asignados (él o su equipo)
 app.get('/api/mecanico/ordenes', verificarToken, soloMecanico, async (req, res) => {
   const ordenes = await ordenesConJoin(
-    db('ordenes').where('ordenes.mecanico_id', req.usuario.mecanicoId)
+    db('ordenes')
+      .where(function () {
+        this.where('ordenes.mecanico_id', req.usuario.mecanicoId)
+          .orWhereIn('ordenes.id',
+            db('orden_trabajos').where({ mecanico_id: req.usuario.mecanicoId }).select('orden_id'))
+          .orWhereIn('ordenes.id',
+            db('orden_trabajos as t')
+              .join('equipo_miembros as em', 'em.equipo_id', 't.equipo_id')
+              .where('em.mecanico_id', req.usuario.mecanicoId).select('t.orden_id'));
+      })
       .whereIn('ordenes.estado', ACTIVAS).orderBy('ordenes.id', 'desc'));
   res.json(ordenes);
+});
+
+// Sus trabajos asignados en órdenes activas
+app.get('/api/mecanico/trabajos', verificarToken, soloMecanico, async (req, res) => {
+  const rows = await db('orden_trabajos')
+    .join('ordenes', 'orden_trabajos.orden_id', 'ordenes.id')
+    .leftJoin('vehiculos', 'ordenes.vehiculo_id', 'vehiculos.id')
+    .leftJoin('clientes', 'ordenes.cliente_id', 'clientes.id')
+    .leftJoin('mecanicos', 'orden_trabajos.mecanico_id', 'mecanicos.id')
+    .leftJoin('equipos', 'orden_trabajos.equipo_id', 'equipos.id')
+    .where(function () {
+      this.where('orden_trabajos.mecanico_id', req.usuario.mecanicoId)
+        .orWhereIn('orden_trabajos.equipo_id',
+          db('equipo_miembros').where({ mecanico_id: req.usuario.mecanicoId }).select('equipo_id'));
+    })
+    .whereIn('ordenes.estado', ACTIVAS)
+    .select('orden_trabajos.*', 'ordenes.estado as orden_estado',
+      db.raw("vehiculos.marca || ' ' || vehiculos.modelo as vehiculo_nombre"),
+      'vehiculos.patente as vehiculo_patente',
+      db.raw("clientes.nombre || ' ' || clientes.apellido as cliente_nombre"),
+      db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"),
+      'equipos.nombre as equipo_nombre')
+    .orderBy('orden_trabajos.id', 'desc');
+  res.json(rows.map((t) => ({
+    ...trabajoOut(t), ordenEstado: t.orden_estado,
+    vehiculo: t.vehiculo_nombre ? { nombre: t.vehiculo_nombre, patente: t.vehiculo_patente } : null,
+    cliente: t.cliente_nombre ? { nombre: t.cliente_nombre } : null,
+  })));
 });
 
 const PORT = process.env.PORT || 3800;

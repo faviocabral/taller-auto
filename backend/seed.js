@@ -31,4 +31,13 @@ if (existe) {
   console.log(`Usuario creado: ${USUARIO} / ${PASSWORD} (cambiar después del primer ingreso)`);
 }
 
+// Sucursal por defecto (requiere schema.sql actualizado)
+if (await db.schema.hasTable('talleres')) {
+  const taller = await db('talleres').first();
+  if (!taller) {
+    await db('talleres').insert({ nombre: 'Casa Central' });
+    console.log('Sucursal creada: Casa Central');
+  }
+}
+
 await db.destroy();
