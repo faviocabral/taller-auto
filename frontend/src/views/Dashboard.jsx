@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { Sidebar } from '../components/Sidebar';
 import { Navbar } from '../components/Navbar';
 import { ClientesView } from './ClientesView';
@@ -31,7 +31,9 @@ const TITULOS = {
 };
 
 export default function Dashboard({ usuario, onLogout }) {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const esMobileRef = useRef(window.innerWidth < 768);
+  const [esMobile, setEsMobile] = useState(esMobileRef.current);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(!esMobileRef.current);
   const [currentView, setCurrentView] = useState('ordenes');
   const cargando = useCargando();
 
@@ -51,9 +53,18 @@ export default function Dashboard({ usuario, onLogout }) {
     return () => window.removeEventListener('taller:reload', recargar);
   }, []);
 
+  // Solo al cruzar el breakpoint: cerrar al achicar, abrir al agrandar.
+  // (Comparar en cada resize evita que el sidebar se cierre solo cuando
+  //  el browser mobile dispara resize al scrollear por la barra de URL)
   useEffect(() => {
-    const handleResize = () => setIsSidebarOpen(window.innerWidth >= 768);
-    handleResize();
+    const handleResize = () => {
+      const mobile = window.innerWidth < 768;
+      if (mobile !== esMobileRef.current) {
+        esMobileRef.current = mobile;
+        setEsMobile(mobile);
+        setIsSidebarOpen(!mobile);
+      }
+    };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
@@ -93,13 +104,21 @@ export default function Dashboard({ usuario, onLogout }) {
         <Sidebar
           isSidebarOpen={isSidebarOpen}
           currentView={currentView}
-          onViewChange={setCurrentView}
+          onViewChange={(v) => { setCurrentView(v); if (esMobileRef.current) setIsSidebarOpen(false); }}
           onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         />
+        {/* Backdrop en mobile: tocar fuera del menú lo cierra */}
+        {isSidebarOpen && esMobile && (
+          <div
+            className="position-fixed top-0 start-0 w-100 h-100 bg-dark bg-opacity-50"
+            style={{ zIndex: 1037 }}
+            onClick={() => setIsSidebarOpen(false)}
+          />
+        )}
         <main
           className="flex-grow-1 overflow-auto bg-light"
           style={{
-            marginLeft: isSidebarOpen ? '250px' : '0',
+            marginLeft: isSidebarOpen && !esMobile ? '250px' : '0',
             transition: 'margin-left 0.3s ease-in-out',
           }}
         >
