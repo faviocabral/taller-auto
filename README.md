@@ -41,6 +41,11 @@ Configurar en `backend/.env`: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_AC
 
 ## Deploy (Render)
 
-- Backend: Web Service, root `backend/`, build `npm install`, start `npm start`
-- Frontend: Static Site, root `frontend/`, build `npm run build`, publish `dist`
-- Reglas de rewrite: `/api/*` → backend, resto → `index.html`
+Un solo **Web Service** sirve API + frontend compilado (mismo esquema que escuela-futbol):
+
+- Root Directory: `backend`
+- Build Command: `npm install && cd ../frontend && npm install && npm run build`
+- Start Command: `npm start`
+- El backend sirve `frontend/dist` con fallback SPA — todas las rutas que no son `/api/*` devuelven `index.html`, así que `VITE_API_URL` queda vacío (mismo origen)
+
+Alternativa con dos servicios: frontend como Static Site (`frontend/`, publish `dist`, env `VITE_API_URL=https://<backend>`).

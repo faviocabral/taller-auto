@@ -1,6 +1,9 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import knexConfig from 'knex';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -22,6 +25,7 @@ const db = knexConfig({
 });
 
 const app = express();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 app.use(cors());
 app.use(express.json({ limit: '2mb' }));
 
@@ -1328,6 +1332,16 @@ app.get('/api/mecanico/trabajos', verificarToken, soloMecanico, async (req, res)
     cliente: t.cliente_nombre ? { nombre: t.cliente_nombre } : null,
   })));
 });
+
+// ---------- Frontend estático (misma URL que la API) ----------
+// En producción el build del front (frontend/dist) se sirve desde este mismo
+// servicio; en dev no existe la carpeta y se usa el dev-server de Vite.
+const FRONT_DIST = path.resolve(__dirname, '../frontend/dist');
+if (fs.existsSync(FRONT_DIST)) {
+  app.use(express.static(FRONT_DIST));
+  // fallback SPA: todo lo que no sea /api/* devuelve index.html
+  app.get(/^\/(?!api).*/, (_req, res) => res.sendFile(path.join(FRONT_DIST, 'index.html')));
+}
 
 const PORT = process.env.PORT || 3800;
 app.listen(PORT, () => console.log(`API taller-autos en :${PORT} (R2: ${s3 ? 'ok' : 'sin config'}, Gemini: ${genai ? 'ok' : 'sin config'})`));
