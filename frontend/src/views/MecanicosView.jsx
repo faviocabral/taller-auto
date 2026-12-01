@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { apiFetch } from '../api';
 import { toast, aviso, confirmar } from '../utils/notify';
+import { fmtGs } from '../utils/estados';
 import { Avatar } from '../components/Avatar';
 
-const VACIO = { nombre: '', apellido: '', telefono: '', especialidad: '', tallerId: '' };
+const VACIO = { nombre: '', apellido: '', telefono: '', especialidad: '', tallerId: '', valorHora: '' };
 
 export const MecanicosView = ({ mecanicos, talleres = [] }) => {
   const [form, setForm] = useState(VACIO);
@@ -53,6 +54,8 @@ export const MecanicosView = ({ mecanicos, talleres = [] }) => {
                 <option value="">Sucursal (cualquiera)</option>
                 {talleres.filter((t) => t.activo).map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
               </select>
+              <input className="form-control" type="number" min="0" placeholder="Tarifa por hora (Gs/h) — para la mano de obra"
+                value={form.valorHora} onChange={set('valorHora')} />
               <div className="d-flex gap-2">
                 <button className="btn btn-primary flex-grow-1">{editando ? 'Guardar' : 'Agregar'}</button>
                 {editando && <button type="button" className="btn btn-outline-secondary" onClick={() => { setEditando(null); setForm(VACIO); }}>Cancelar</button>}
@@ -68,10 +71,10 @@ export const MecanicosView = ({ mecanicos, talleres = [] }) => {
           <div className="table-responsive">
             <table className="table table-hover mb-0 align-middle">
               <thead className="table-light">
-                <tr><th>Mecánico</th><th>Teléfono</th><th>Especialidad</th><th>Sucursal</th><th>Acceso</th><th className="text-end">Acciones</th></tr>
+                <tr><th>Mecánico</th><th>Teléfono</th><th>Especialidad</th><th>Sucursal</th><th>Gs/hora</th><th>Acceso</th><th className="text-end">Acciones</th></tr>
               </thead>
               <tbody>
-                {mecanicos.length === 0 && <tr><td colSpan={6} className="text-center text-muted py-4">Sin mecánicos</td></tr>}
+                {mecanicos.length === 0 && <tr><td colSpan={7} className="text-center text-muted py-4">Sin mecánicos</td></tr>}
                 {mecanicos.map((m) => (
                   <tr key={m.id} className={m.activo ? '' : 'text-muted'}>
                     <td>
@@ -83,6 +86,7 @@ export const MecanicosView = ({ mecanicos, talleres = [] }) => {
                     <td>{m.telefono || '—'}</td>
                     <td>{m.especialidad || '—'}</td>
                     <td>{m.taller?.nombre || '—'}</td>
+                    <td>{m.valorHora ? fmtGs(m.valorHora) : '—'}</td>
                     <td>
                       {m.accesoUsuario
                         ? <span className="badge bg-success-subtle text-success"><i className="bi bi-check-circle me-1"></i>{m.accesoUsuario}</span>
@@ -90,7 +94,7 @@ export const MecanicosView = ({ mecanicos, talleres = [] }) => {
                     </td>
                     <td className="text-end">
                       <div className="btn-group btn-group-sm">
-                        <button className="btn btn-outline-primary" onClick={() => { setEditando(m); setForm({ nombre: m.nombre, apellido: m.apellido, telefono: m.telefono || '', especialidad: m.especialidad || '', tallerId: m.tallerId || '' }); }}>
+                        <button className="btn btn-outline-primary" onClick={() => { setEditando(m); setForm({ nombre: m.nombre, apellido: m.apellido, telefono: m.telefono || '', especialidad: m.especialidad || '', tallerId: m.tallerId || '', valorHora: m.valorHora ?? '' }); }}>
                           <i className="bi bi-pencil"></i>
                         </button>
                         <button className="btn btn-outline-secondary" title="Acceso a pantalla de mecánico"

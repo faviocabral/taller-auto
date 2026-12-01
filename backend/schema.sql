@@ -273,6 +273,25 @@ alter table evidencias add column if not exists trabajo_id bigint
   references orden_trabajos(id) on delete set null;
 
 -- =====================================================
+-- Mano de obra → presupuesto → factura
+-- =====================================================
+-- Tarifa por hora: el mecánico tiene su default; el trabajo puede overridearla
+alter table mecanicos add column if not exists valor_hora numeric(12,0);
+alter table orden_trabajos add column if not exists valor_hora numeric(12,0);
+
+-- Los ítems de mano de obra importados desde los trabajos quedan marcados
+-- (evita doble importación y da trazabilidad de qué horas se cobraron)
+alter table presupuesto_items add column if not exists trabajo_id bigint
+  references orden_trabajos(id) on delete set null;
+alter table presupuesto_items add column if not exists mecanico_id bigint
+  references mecanicos(id) on delete set null;
+-- tipos de ítem: mano_obra | repuesto | insumo | otro
+
+-- La factura (pago) puede generarse desde un presupuesto y queda vinculada
+alter table pagos add column if not exists presupuesto_id bigint
+  references presupuestos(id) on delete set null;
+
+-- =====================================================
 -- Vista: historial de servicios por vehículo
 -- =====================================================
 create or replace view v_historial_vehiculo as

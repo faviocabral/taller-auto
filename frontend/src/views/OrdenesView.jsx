@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { apiFetch, apiFetchForm } from '../api';
 import { moverOrden } from '../store';
 import { toast, aviso, confirmar } from '../utils/notify';
-import { ESTADO_ORDEN, ESTADO_TRABAJO, COLUMNAS_KANBAN, PRIORIDAD, TIPO_EVIDENCIA, fmtGs, fmtFecha, fmtFechaHora } from '../utils/estados';
+import { ESTADO_ORDEN, ESTADO_TRABAJO, COLUMNAS_KANBAN, PRIORIDAD, TIPO_EVIDENCIA, fmtGs, fmtFecha, fmtFechaHora, fmtHoras } from '../utils/estados';
 
 const VACIO = { vehiculoId: '', mecanicoId: '', tallerId: '', motivo: '', kmIngreso: '', prioridad: 'normal', observaciones: '' };
 
@@ -208,6 +208,26 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
     } catch (e) { aviso(e.message, 'error'); }
   };
 
+  // Trae las horas trabajadas por cada mecánico (desde la pestaña Trabajos)
+  // como ítems de mano de obra del presupuesto
+  const importarManoObra = async () => {
+    try {
+      let p = presupuesto;
+      if (!p) p = await apiFetch(`/api/ordenes/${ordenId}/presupuesto`, { method: 'POST', body: JSON.stringify({}) });
+      const nuevo = await apiFetch(`/api/presupuestos/${p.id}/importar-mano-obra`, { method: 'POST' });
+      toast('Mano de obra importada');
+      setPresupuesto(nuevo); setItems(nuevo.items.map((i) => ({ ...i })));
+    } catch (e) { aviso(e.message, 'error'); }
+  };
+
+  const generarFactura = async () => {
+    if (!(await confirmar('¿Generar la factura?', `Se crea un cobro pendiente por ${fmtGs(presupuesto.total)}.`))) return;
+    try {
+      await apiFetch(`/api/presupuestos/${presupuesto.id}/facturar`, { method: 'POST' });
+      toast('Factura generada'); cargar(); recargar();
+    } catch (e) { aviso(e.message, 'error'); }
+  };
+
   const subirEvidencia = async (e) => {
     const archivo = e.target.files?.[0];
     e.target.value = '';
@@ -353,15 +373,20 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
                   {!presupuesto && <div className="alert alert-info small">Aún no hay presupuesto. Agregá ítems y guardá para crearlo.</div>}
                   {presupuesto && (
                     <div className="d-flex justify-content-between align-items-center mb-2">
-                      <span className={`badge ${presupuesto.estado === 'aprobado' ? 'bg-success' : presupuesto.estado === 'rechazado' ? 'bg-danger' : presupuesto.estado === 'enviado' ? 'bg-info text-dark' : 'bg-secondary'}`}>
-                        {presupuesto.estado === 'borrador' ? 'Borrador' : presupuesto.estado === 'enviado' ? 'Enviado al cliente' : presupuesto.estado === 'aprobado' ? 'Aprobado' : 'Rechazado'}
-                      </span>
+                      <div className="d-flex gap-2 align-items-center">
+                        <span className={`badge ${presupuesto.estado === 'aprobado' ? 'bg-success' : presupuesto.estado === 'rechazado' ? 'bg-danger' : presupuesto.estado === 'enviado' ? 'bg-info text-dark' : 'bg-secondary'}`}>
+                          {presupuesto.estado === 'borrador' ? 'Borrador' : presupuesto.estado === 'enviado' ? 'Enviado al cliente' : presupuesto.estado === 'aprobado' ? 'Aprobado' : 'Rechazado'}
+                        </span>
+                        {presupuesto.pagoId && <span className="badge bg-dark"><i className="bi bi-receipt me-1"></i>Facturada · Pago #{presupuesto.pagoId}</span>}
+                      </div>
                       <div className="d-flex gap-2">
                         {presupuesto.estado === 'borrador' && <button className="btn btn-sm btn-primary" onClick={enviarPresupuesto}><i className="bi bi-send me-1"></i>Enviar al cliente</button>}
                         {presupuesto.estado === 'enviado' && <>
                           <button className="btn btn-sm btn-success" onClick={() => responderPresupuesto('aprobado')}><i className="bi bi-check-lg me-1"></i>Marcar aprobado</button>
                           <button className="btn btn-sm btn-outline-danger" onClick={() => responderPresupuesto('rechazado')}>Marcar rechazado</button>
                         </>}
+                        {presupuesto.estado === 'aprobado' && !presupuesto.pagoId &&
+                          <button className="btn btn-sm btn-dark" onClick={generarFactura}><i className="bi bi-receipt me-1"></i>Generar factura</button>}
                       </div>
                     </div>
                   )}
@@ -377,7 +402,7 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
                               <td>
                                 <select className="form-select form-select-sm" value={it.tipo}
                                   onChange={(e) => setItems(items.map((x, j) => j === i ? { ...x, tipo: e.target.value } : x))}>
-                                  <option value="mano_obra">Mano de obra</option><option value="repuesto">Repuesto</option><option value="otro">Otro</option>
+                                  <option value="mano_obra">Mano de obra</option><option value="repuesto">Repuesto</option><option value="insumo">Insumo</option><option value="otro">Otro</option>
                                 </select>
                               </td>
                               <td><input className="form-control form-control-sm" type="number" min="1" value={it.cantidad}
@@ -390,9 +415,15 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
                           ))}
                         </tbody>
                       </table>
-                      <button className="btn btn-sm btn-outline-primary mb-2" onClick={() => setItems([...items, { descripcion: '', tipo: 'mano_obra', cantidad: 1, precioUnit: 0 }])}>
-                        <i className="bi bi-plus-lg me-1"></i>Ítem
-                      </button>
+                      <div className="d-flex gap-2 mb-2">
+                        <button className="btn btn-sm btn-outline-primary" onClick={() => setItems([...items, { descripcion: '', tipo: 'mano_obra', cantidad: 1, precioUnit: 0 }])}>
+                          <i className="bi bi-plus-lg me-1"></i>Ítem
+                        </button>
+                        <button className="btn btn-sm btn-outline-secondary" onClick={importarManoObra}
+                          title="Trae las horas trabajadas por cada mecánico desde la pestaña Trabajos">
+                          <i className="bi bi-clock-history me-1"></i>Importar mano de obra
+                        </button>
+                      </div>
                       <div className="d-flex justify-content-between align-items-center border-top pt-2">
                         <span className="fw-bold">Total: {fmtGs(total)}</span>
                         <button className="btn btn-primary btn-sm" onClick={guardarItems}><i className="bi bi-save me-1"></i>Guardar presupuesto</button>
@@ -404,7 +435,7 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
                       <thead className="table-light"><tr><th>Descripción</th><th>Tipo</th><th className="text-end">Cant.</th><th className="text-end">P. unitario</th><th className="text-end">Subtotal</th></tr></thead>
                       <tbody>
                         {presupuesto.items.map((i) => (
-                          <tr key={i.id}><td>{i.descripcion}</td><td className="small">{i.tipo === 'mano_obra' ? 'Mano de obra' : i.tipo === 'repuesto' ? 'Repuesto' : 'Otro'}</td>
+                          <tr key={i.id}><td>{i.descripcion}</td><td className="small">{i.tipo === 'mano_obra' ? 'Mano de obra' : i.tipo === 'repuesto' ? 'Repuesto' : i.tipo === 'insumo' ? 'Insumo' : 'Otro'}</td>
                             <td className="text-end">{i.cantidad}</td><td className="text-end">{fmtGs(i.precioUnit)}</td><td className="text-end">{fmtGs(i.cantidad * i.precioUnit)}</td></tr>
                         ))}
                         <tr><td colSpan={4} className="text-end fw-bold">Total</td><td className="text-end fw-bold">{fmtGs(presupuesto.total)}</td></tr>
@@ -476,6 +507,7 @@ function DetalleOrden({ ordenId, onClose, recargar, clientes, vehiculos, mecanic
 function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
   const [descripcion, setDescripcion] = useState('');
   const [asignado, setAsignado] = useState(''); // 'mec:ID' | 'eq:ID'
+  const [valorHora, setValorHora] = useState('');
   const [expandido, setExpandido] = useState(null);
   const [eventos, setEventos] = useState([]);
 
@@ -490,9 +522,10 @@ function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
           descripcion: descripcion.trim(),
           mecanicoId: tipo === 'mec' ? Number(id) : null,
           equipoId: tipo === 'eq' ? Number(id) : null,
+          valorHora: valorHora === '' ? null : Number(valorHora),
         }),
       });
-      setDescripcion(''); setAsignado('');
+      setDescripcion(''); setAsignado(''); setValorHora('');
       toast('Trabajo asignado'); recargar();
     } catch (err) { aviso(err.message, 'error'); }
   };
@@ -518,12 +551,14 @@ function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
             {equipos.filter((eq) => eq.activo).map((eq) => <option key={eq.id} value={`eq:${eq.id}`}>{eq.nombre}</option>)}
           </optgroup>
         </select>
+        <input className="form-control form-control-sm" type="number" min="0" placeholder="Gs/hora" title="Tarifa por hora (opcional)"
+          style={{ maxWidth: '110px' }} value={valorHora} onChange={(e) => setValorHora(e.target.value)} />
         <button className="btn btn-sm btn-primary text-nowrap"><i className="bi bi-plus-lg me-1"></i>Asignar</button>
       </form>
 
       <table className="table table-sm align-middle">
         <thead className="table-light">
-          <tr><th>Trabajo</th><th>Asignado a</th><th>Estado</th><th>Inicio</th><th>Fin</th><th className="text-end">Acciones</th></tr>
+          <tr><th>Trabajo</th><th>Asignado a</th><th>Estado</th><th>Tiempo</th><th>Tarifa/h</th><th className="text-end">Acciones</th></tr>
         </thead>
         <tbody>
           {trabajos.length === 0 && <tr><td colSpan={6} className="text-center text-muted py-4">Sin trabajos asignados</td></tr>}
@@ -539,8 +574,12 @@ function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
                     {!t.mecanico?.nombre && !t.equipo?.nombre && <span className="text-muted">Sin asignar</span>}
                   </td>
                   <td><span className={`badge ${cfg.badge}`}>{cfg.label}</span></td>
-                  <td className="small">{t.iniciadoEn ? fmtFechaHora(t.iniciadoEn) : '—'}</td>
-                  <td className="small">{t.terminadoEn ? fmtFechaHora(t.terminadoEn) : '—'}</td>
+                  <td className="small">
+                    {t.minutosEfectivos != null && t.minutosEfectivos > 0
+                      ? <span className="fw-semibold">{fmtHoras(t.minutosEfectivos)}</span>
+                      : '—'}
+                  </td>
+                  <td className="small">{t.valorHora ? fmtGs(t.valorHora) : '—'}</td>
                   <td className="text-end">
                     <div className="btn-group btn-group-sm">
                       <button className="btn btn-outline-secondary" title="Ver bitácora" onClick={() => verEventos(t)}>
@@ -557,6 +596,16 @@ function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
                 {expandido === t.id && (
                   <tr>
                     <td colSpan={6} className="bg-light">
+                      {t.horasPorMecanico?.length > 0 && (
+                        <div className="small mb-2">
+                          <span className="fw-bold">Tiempo por mecánico:</span>{' '}
+                          {t.horasPorMecanico.map((h, i) => (
+                            <span key={i} className="badge bg-primary-subtle text-primary me-1">
+                              {h.nombre || 'Sin asignar'}: {fmtHoras(h.minutos)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {eventos.length === 0 && <div className="small text-muted py-1">Sin eventos todavía.</div>}
                       {eventos.map((ev) => (
                         <div key={ev.id} className="d-flex gap-2 small border-bottom py-1">

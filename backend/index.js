@@ -152,6 +152,7 @@ const vehiculoOut = (v) => v && ({
 const mecanicoOut = (m) => m && ({
   id: m.id, nombre: m.nombre, apellido: m.apellido, telefono: m.telefono,
   especialidad: m.especialidad, activo: m.activo, tallerId: num(m.taller_id),
+  valorHora: num(m.valor_hora),
   taller: m.taller_nombre ? { nombre: m.taller_nombre } : null,
 });
 
@@ -169,13 +170,17 @@ const ordenOut = (o) => o && ({
 const itemOut = (i) => i && ({
   id: i.id, presupuestoId: num(i.presupuesto_id), descripcion: i.descripcion,
   tipo: i.tipo, cantidad: num(i.cantidad), precioUnit: num(i.precio_unit),
+  trabajoId: num(i.trabajo_id), mecanicoId: num(i.mecanico_id),
 });
 
-const presupuestoOut = (p, items) => p && ({
+// pago = factura generada desde este presupuesto (si existe)
+const presupuestoOut = (p, items, pago) => p && ({
   id: p.id, ordenId: num(p.orden_id), estado: p.estado, nota: p.nota,
   creadoEn: p.creado_en, respondidoEn: p.respondido_en,
   items: (items || []).map(itemOut),
   total: (items || []).reduce((a, i) => a + num(i.cantidad) * num(i.precio_unit), 0),
+  pagoId: pago ? num(pago.id) : null,
+  pagoEstado: pago ? pago.estado : null,
 });
 
 const evidenciaOut = (e, url) => e && ({
@@ -186,6 +191,7 @@ const evidenciaOut = (e, url) => e && ({
 
 const pagoOut = (p) => p && ({
   id: p.id, clienteId: num(p.cliente_id), ordenId: num(p.orden_id),
+  presupuestoId: num(p.presupuesto_id),
   monto: num(p.monto), montoPagado: num(p.monto_pagado), montoDeclarado: num(p.monto_declarado),
   metodo: p.metodo, fechaPago: p.fecha_pago, vencimiento: p.vencimiento,
   estado: p.estado, registradoPor: p.registrado_por,
@@ -227,11 +233,13 @@ const propietarioOut = (p) => p && ({
   cliente: p.cliente_nombre ? { nombre: p.cliente_nombre } : null,
 });
 
-const trabajoOut = (t) => t && ({
+const trabajoOut = (t, horas) => t && ({
   id: t.id, ordenId: num(t.orden_id), mecanicoId: num(t.mecanico_id),
   equipoId: num(t.equipo_id), descripcion: t.descripcion, estado: t.estado,
   orden: t.orden, iniciadoEn: t.iniciado_en, terminadoEn: t.terminado_en,
-  creadoEn: t.creado_en,
+  creadoEn: t.creado_en, valorHora: num(t.valor_hora),
+  minutosEfectivos: horas ? horas.minutos : null,
+  horasPorMecanico: horas ? horas.porMecanico : null,
   mecanico: t.mecanico_nombre ? { nombre: t.mecanico_nombre } : null,
   equipo: t.equipo_nombre ? { nombre: t.equipo_nombre } : null,
 });
@@ -253,6 +261,41 @@ const EVENTOS_TRABAJO = {
   reanudar: { desde: ['pausado'], a: 'en_curso', texto: 'reanudado' },
   fin: { desde: ['en_curso', 'pausado'], a: 'terminado', texto: 'terminado' },
 };
+
+// Tramos efectivos de un trabajo: inicio/reanudar → pausa/fin, por mecánico.
+// Un tramo abierto (en_curso) cuenta hasta ahora.
+function calcularTramos(eventos) {
+  const tramos = [];
+  let abierto = null;
+  for (const ev of [...eventos].sort((a, b) => a.id - b.id)) {
+    if ((ev.evento === 'inicio' || ev.evento === 'reanudar') && !abierto) {
+      abierto = { mecanicoId: ev.mecanico_id, mecanico: ev.mecanico_nombre, desde: new Date(ev.creado_en) };
+    } else if ((ev.evento === 'pausa' || ev.evento === 'fin') && abierto) {
+      tramos.push({ ...abierto, hasta: new Date(ev.creado_en) });
+      abierto = null;
+    }
+  }
+  if (abierto) tramos.push({ ...abierto, hasta: new Date() });
+  return tramos;
+}
+
+// { minutos, porMecanico: [{mecanicoId, nombre, minutos}] }
+function resumirHoras(eventos) {
+  const tramos = calcularTramos(eventos);
+  const porMecanico = new Map();
+  for (const t of tramos) {
+    const mins = Math.max(0, (t.hasta - t.desde) / 60000);
+    const key = t.mecanicoId ?? 0;
+    const actual = porMecanico.get(key) || { mecanicoId: t.mecanicoId ?? null, nombre: t.mecanico || null, minutos: 0 };
+    actual.minutos += mins;
+    if (t.mecanico) actual.nombre = t.mecanico;
+    porMecanico.set(key, actual);
+  }
+  return {
+    minutos: Math.round(tramos.reduce((a, t) => a + (t.hasta - t.desde) / 60000, 0)),
+    porMecanico: [...porMecanico.values()].map((p) => ({ ...p, minutos: Math.round(p.minutos) })),
+  };
+}
 
 async function registrarSeguimiento(ordenId, estado, nota, creadoPor = 'staff') {
   await db('orden_seguimiento').insert({ orden_id: ordenId, estado, nota: nota || null, creado_por: creadoPor });
@@ -519,18 +562,18 @@ app.get('/api/mecanicos', verificarToken, soloStaff, async (_req, res) => {
 });
 
 app.post('/api/mecanicos', verificarToken, soloStaff, async (req, res) => {
-  const { nombre, apellido, telefono, especialidad, tallerId } = req.body || {};
+  const { nombre, apellido, telefono, especialidad, tallerId, valorHora } = req.body || {};
   if (!nombre?.trim() || !apellido?.trim()) return res.status(400).json({ error: 'Nombre y apellido requeridos' });
   const [row] = await db('mecanicos').insert({
     nombre: nombre.trim(), apellido: apellido.trim(),
     telefono: telefono?.trim() || null, especialidad: especialidad?.trim() || null,
-    taller_id: tallerId || null,
+    taller_id: tallerId || null, valor_hora: valorHora === '' || valorHora == null ? null : valorHora,
   }).returning('*');
   res.status(201).json(mecanicoOut(row));
 });
 
 app.put('/api/mecanicos/:id', verificarToken, soloStaff, async (req, res) => {
-  const { nombre, apellido, telefono, especialidad, activo, tallerId } = req.body || {};
+  const { nombre, apellido, telefono, especialidad, activo, tallerId, valorHora } = req.body || {};
   const data = {};
   if (nombre !== undefined) data.nombre = nombre.trim();
   if (apellido !== undefined) data.apellido = apellido.trim();
@@ -538,6 +581,7 @@ app.put('/api/mecanicos/:id', verificarToken, soloStaff, async (req, res) => {
   if (especialidad !== undefined) data.especialidad = especialidad?.trim() || null;
   if (activo !== undefined) data.activo = !!activo;
   if (tallerId !== undefined) data.taller_id = tallerId || null;
+  if (valorHora !== undefined) data.valor_hora = valorHora === '' || valorHora === null ? null : valorHora;
   const [row] = await db('mecanicos').where({ id: req.params.id }).update(data).returning('*');
   if (!row) return res.status(404).json({ error: 'Mecánico no encontrado' });
   res.json(mecanicoOut(row));
@@ -847,28 +891,48 @@ app.get('/api/ordenes/:id/trabajos', verificarToken, async (req, res) => {
       db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"),
       'equipos.nombre as equipo_nombre')
     .orderBy('orden_trabajos.orden').orderBy('orden_trabajos.id');
-  res.json(rows.map(trabajoOut));
+  const eventos = rows.length
+    ? await db('trabajo_eventos')
+        .leftJoin('mecanicos', 'trabajo_eventos.mecanico_id', 'mecanicos.id')
+        .whereIn('trabajo_eventos.trabajo_id', rows.map((t) => t.id))
+        .select('trabajo_eventos.*',
+          db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"))
+    : [];
+  const porTrabajo = new Map();
+  for (const ev of eventos) {
+    const k = Number(ev.trabajo_id);
+    porTrabajo.set(k, [...(porTrabajo.get(k) || []), ev]);
+  }
+  res.json(rows.map((t) => trabajoOut(t, resumirHoras(porTrabajo.get(Number(t.id)) || []))));
 });
 
 app.post('/api/ordenes/:id/trabajos', verificarToken, soloStaff, async (req, res) => {
   const orden = await db('ordenes').where({ id: req.params.id }).first();
   if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
-  const { descripcion, mecanicoId, equipoId, orden: pos } = req.body || {};
+  const { descripcion, mecanicoId, equipoId, orden: pos, valorHora } = req.body || {};
   if (!descripcion?.trim()) return res.status(400).json({ error: 'Descripción requerida' });
+  // tarifa default: la del mecánico asignado, si no se especificó una
+  let tarifa = valorHora === '' || valorHora == null ? null : valorHora;
+  if (tarifa == null && mecanicoId) {
+    const mec = await db('mecanicos').where({ id: mecanicoId }).first('valor_hora');
+    tarifa = mec?.valor_hora ?? null;
+  }
   const [row] = await db('orden_trabajos').insert({
     orden_id: orden.id, descripcion: descripcion.trim(),
     mecanico_id: mecanicoId || null, equipo_id: equipoId || null, orden: pos || 0,
+    valor_hora: tarifa,
   }).returning('*');
   res.status(201).json(trabajoOut(row));
 });
 
 app.put('/api/trabajos/:id', verificarToken, soloStaff, async (req, res) => {
-  const { descripcion, mecanicoId, equipoId, orden: pos } = req.body || {};
+  const { descripcion, mecanicoId, equipoId, orden: pos, valorHora } = req.body || {};
   const data = {};
   if (descripcion !== undefined) data.descripcion = descripcion.trim();
   if (mecanicoId !== undefined) data.mecanico_id = mecanicoId || null;
   if (equipoId !== undefined) data.equipo_id = equipoId || null;
   if (pos !== undefined) data.orden = pos;
+  if (valorHora !== undefined) data.valor_hora = valorHora === '' || valorHora === null ? null : valorHora;
   const [row] = await db('orden_trabajos').where({ id: req.params.id }).update(data).returning('*');
   if (!row) return res.status(404).json({ error: 'Trabajo no encontrado' });
   res.json(trabajoOut(row));
@@ -935,7 +999,8 @@ app.get('/api/ordenes/:id/presupuesto', verificarToken, async (req, res) => {
   const p = await db('presupuestos').where({ orden_id: orden.id }).orderBy('id', 'desc').first();
   if (!p) return res.json(null);
   const items = await db('presupuesto_items').where({ presupuesto_id: p.id }).orderBy('id');
-  res.json(presupuestoOut(p, items));
+  const pago = await db('pagos').where({ presupuesto_id: p.id }).orderBy('id', 'desc').first();
+  res.json(presupuestoOut(p, items, pago));
 });
 
 app.post('/api/ordenes/:id/presupuesto', verificarToken, soloStaff, async (req, res) => {
@@ -957,9 +1022,11 @@ app.put('/api/presupuestos/:id', verificarToken, soloStaff, async (req, res) => 
     await db('presupuesto_items').insert(items.filter((i) => i.descripcion?.trim()).map((i) => ({
       presupuesto_id: p.id,
       descripcion: i.descripcion.trim(),
-      tipo: ['mano_obra', 'repuesto', 'otro'].includes(i.tipo) ? i.tipo : 'mano_obra',
+      tipo: ['mano_obra', 'repuesto', 'insumo', 'otro'].includes(i.tipo) ? i.tipo : 'mano_obra',
       cantidad: i.cantidad || 1,
       precio_unit: i.precioUnit ?? i.precio_unit ?? 0,
+      trabajo_id: i.trabajoId ?? i.trabajo_id ?? null,
+      mecanico_id: i.mecanicoId ?? i.mecanico_id ?? null,
     })));
   }
   if (nota !== undefined) await db('presupuestos').where({ id: p.id }).update({ nota: nota?.trim() || null });
@@ -998,6 +1065,80 @@ app.post('/api/presupuestos/:id/responder', verificarToken, async (req, res) => 
   await registrarSeguimiento(p.orden_id, nuevoEstado,
     `Presupuesto ${respuesta === 'aprobado' ? 'APROBADO' : 'RECHAZADO'} por ${quien === 'cliente' ? 'el cliente' : 'el taller'}${nota ? `: ${nota}` : ''}`, quien);
   res.json({ ok: true, estado: nuevoEstado });
+});
+
+// Importa la mano de obra registrada en los trabajos de la orden:
+// un ítem por mecánico y trabajo (horas efectivas × tarifa/hora).
+// La tarifa es la del trabajo, o la del mecánico si el trabajo no tiene.
+app.post('/api/presupuestos/:id/importar-mano-obra', verificarToken, soloStaff, async (req, res) => {
+  const p = await db('presupuestos').where({ id: req.params.id }).first();
+  if (!p) return res.status(404).json({ error: 'Presupuesto no encontrado' });
+  if (p.estado !== 'borrador') return res.status(409).json({ error: 'Solo se importa a un presupuesto en borrador' });
+  const trabajos = await db('orden_trabajos').where({ orden_id: p.orden_id });
+  if (!trabajos.length) return res.status(400).json({ error: 'La orden no tiene trabajos cargados' });
+  const yaImportados = new Set(
+    (await db('presupuesto_items').where({ presupuesto_id: p.id }).whereNotNull('trabajo_id'))
+      .map((i) => Number(i.trabajo_id)));
+  const eventos = await db('trabajo_eventos')
+    .leftJoin('mecanicos', 'trabajo_eventos.mecanico_id', 'mecanicos.id')
+    .whereIn('trabajo_eventos.trabajo_id', trabajos.map((t) => t.id))
+    .select('trabajo_eventos.*',
+      db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"),
+      'mecanicos.valor_hora as mecanico_valor_hora');
+  const porTrabajo = new Map();
+  for (const ev of eventos) {
+    const k = Number(ev.trabajo_id);
+    porTrabajo.set(k, [...(porTrabajo.get(k) || []), ev]);
+  }
+  // valor/hora de cada mecánico para los tramos
+  const tarifaMecanico = new Map();
+  for (const ev of eventos) {
+    if (ev.mecanico_id && !tarifaMecanico.has(Number(ev.mecanico_id)))
+      tarifaMecanico.set(Number(ev.mecanico_id), ev.mecanico_valor_hora);
+  }
+  const nuevos = [];
+  for (const t of trabajos) {
+    if (yaImportados.has(Number(t.id))) continue;
+    const { porMecanico } = resumirHoras(porTrabajo.get(Number(t.id)) || []);
+    for (const pm of porMecanico) {
+      const horas = Math.round((pm.minutos / 60) * 100) / 100;
+      if (horas <= 0) continue;
+      nuevos.push({
+        presupuesto_id: p.id, trabajo_id: t.id, mecanico_id: pm.mecanicoId,
+        descripcion: `Mano de obra — ${t.descripcion}${pm.nombre ? ` (${pm.nombre})` : ''} — ${horas} h`,
+        tipo: 'mano_obra', cantidad: horas,
+        precio_unit: t.valor_hora ?? tarifaMecanico.get(Number(pm.mecanicoId)) ?? 0,
+      });
+    }
+  }
+  if (!nuevos.length)
+    return res.status(400).json({ error: 'No hay horas nuevas para importar (ya importadas o sin tiempo registrado)' });
+  await db('presupuesto_items').insert(nuevos);
+  const items = await db('presupuesto_items').where({ presupuesto_id: p.id }).orderBy('id');
+  const pago = await db('pagos').where({ presupuesto_id: p.id }).orderBy('id', 'desc').first();
+  res.json(presupuestoOut(p, items, pago));
+});
+
+// Genera la factura (pago pendiente) a partir del presupuesto aprobado
+app.post('/api/presupuestos/:id/facturar', verificarToken, soloStaff, async (req, res) => {
+  const p = await db('presupuestos').where({ id: req.params.id }).first();
+  if (!p) return res.status(404).json({ error: 'Presupuesto no encontrado' });
+  if (p.estado !== 'aprobado')
+    return res.status(409).json({ error: 'La factura se genera desde un presupuesto aprobado' });
+  const existente = await db('pagos').where({ presupuesto_id: p.id }).first();
+  if (existente) return res.status(409).json({ error: 'Este presupuesto ya fue facturado' });
+  const items = await db('presupuesto_items').where({ presupuesto_id: p.id });
+  const total = items.reduce((a, i) => a + Number(i.cantidad) * Number(i.precio_unit), 0);
+  if (!(total > 0)) return res.status(400).json({ error: 'El presupuesto no tiene ítems con monto' });
+  const orden = await db('ordenes').where({ id: p.orden_id }).first();
+  const [row] = await db('pagos').insert({
+    cliente_id: orden.cliente_id, orden_id: orden.id, presupuesto_id: p.id,
+    taller_id: orden.taller_id || null, monto: total,
+    detalle: `Factura orden #${orden.id} — presupuesto #${p.id}`,
+    estado: 'pendiente', registrado_por: 'staff',
+  }).returning('*');
+  await registrarSeguimiento(orden.id, orden.estado, `Factura generada por ${total.toLocaleString('es-PY')} Gs`);
+  res.status(201).json(pagoOut(row));
 });
 
 // ---------- Evidencias (R2) ----------
@@ -1326,8 +1467,20 @@ app.get('/api/mecanico/trabajos', verificarToken, soloMecanico, async (req, res)
       db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"),
       'equipos.nombre as equipo_nombre')
     .orderBy('orden_trabajos.id', 'desc');
+  const eventos = rows.length
+    ? await db('trabajo_eventos')
+        .leftJoin('mecanicos', 'trabajo_eventos.mecanico_id', 'mecanicos.id')
+        .whereIn('trabajo_eventos.trabajo_id', rows.map((t) => t.id))
+        .select('trabajo_eventos.*',
+          db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"))
+    : [];
+  const porTrabajo = new Map();
+  for (const ev of eventos) {
+    const k = Number(ev.trabajo_id);
+    porTrabajo.set(k, [...(porTrabajo.get(k) || []), ev]);
+  }
   res.json(rows.map((t) => ({
-    ...trabajoOut(t), ordenEstado: t.orden_estado,
+    ...trabajoOut(t, resumirHoras(porTrabajo.get(Number(t.id)) || [])), ordenEstado: t.orden_estado,
     vehiculo: t.vehiculo_nombre ? { nombre: t.vehiculo_nombre, patente: t.vehiculo_patente } : null,
     cliente: t.cliente_nombre ? { nombre: t.cliente_nombre } : null,
   })));

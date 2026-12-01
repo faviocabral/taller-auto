@@ -45,3 +45,9 @@ export const ESTADO_TRABAJO = {
 export const fmtGs = (n) => `Gs. ${Number(n || 0).toLocaleString('es-PY')}`;
 export const fmtFecha = (f) => (f ? new Date(f).toLocaleDateString('es-PY') : '—');
 export const fmtFechaHora = (f) => (f ? new Date(f).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+// minutos → "2 h 30 min" / "45 min"
+export const fmtHoras = (min) => {
+  if (!min) return '0 min';
+  const h = Math.floor(min / 60), m = Math.round(min % 60);
+  return h ? `${h} h${m ? ` ${m} min` : ''}` : `${m} min`;
+};
