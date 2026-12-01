@@ -508,6 +508,7 @@ function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
   const [descripcion, setDescripcion] = useState('');
   const [asignado, setAsignado] = useState(''); // 'mec:ID' | 'eq:ID'
   const [valorHora, setValorHora] = useState('');
+  const [ltsEdit, setLtsEdit] = useState({}); // trabajoId → string editándose
   const [expandido, setExpandido] = useState(null);
   const [eventos, setEventos] = useState([]);
 
@@ -527,6 +528,20 @@ function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
       });
       setDescripcion(''); setAsignado(''); setValorHora('');
       toast('Trabajo asignado'); recargar();
+    } catch (err) { aviso(err.message, 'error'); }
+  };
+
+  // El jefe carga las horas LTS (tempario) directo en la fila — se facturan esas
+  const guardarLts = async (t) => {
+    const v = ltsEdit[t.id];
+    if (v === undefined) return;
+    const nuevo = v === '' ? null : Number(v);
+    if (Number.isNaN(nuevo)) return;
+    setLtsEdit({ ...ltsEdit, [t.id]: undefined });
+    if (nuevo === (t.horasLts ?? null)) return;
+    try {
+      await apiFetch(`/api/trabajos/${t.id}`, { method: 'PUT', body: JSON.stringify({ horasLts: nuevo }) });
+      toast('LTS actualizado'); recargar();
     } catch (err) { aviso(err.message, 'error'); }
   };
 
@@ -558,10 +573,10 @@ function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
 
       <table className="table table-sm align-middle">
         <thead className="table-light">
-          <tr><th>Trabajo</th><th>Asignado a</th><th>Estado</th><th>Tiempo</th><th>Tarifa/h</th><th className="text-end">Acciones</th></tr>
+          <tr><th>Trabajo</th><th>Asignado a</th><th>Estado</th><th>Tiempo real</th><th title="Horas del tempario — lo que se factura">LTS</th><th>Tarifa/h</th><th className="text-end">Acciones</th></tr>
         </thead>
         <tbody>
-          {trabajos.length === 0 && <tr><td colSpan={6} className="text-center text-muted py-4">Sin trabajos asignados</td></tr>}
+          {trabajos.length === 0 && <tr><td colSpan={7} className="text-center text-muted py-4">Sin trabajos asignados</td></tr>}
           {trabajos.map((t) => {
             const cfg = ESTADO_TRABAJO[t.estado] || { label: t.estado, badge: 'bg-secondary' };
             return (
@@ -579,6 +594,14 @@ function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
                       ? <span className="fw-semibold">{fmtHoras(t.minutosEfectivos)}</span>
                       : '—'}
                   </td>
+                  <td>
+                    <input type="number" min="0" step="0.5" className="form-control form-control-sm text-center"
+                      style={{ width: '70px' }} placeholder="—" title="Horas LTS del tempario (se factura esto)"
+                      value={ltsEdit[t.id] ?? (t.horasLts ?? '')}
+                      onChange={(e) => setLtsEdit({ ...ltsEdit, [t.id]: e.target.value })}
+                      onBlur={() => guardarLts(t)}
+                      onKeyDown={(e) => e.key === 'Enter' && guardarLts(t)} />
+                  </td>
                   <td className="small">{t.valorHora ? fmtGs(t.valorHora) : '—'}</td>
                   <td className="text-end">
                     <div className="btn-group btn-group-sm">
@@ -595,10 +618,10 @@ function TabTrabajos({ ordenId, trabajos, mecanicos, equipos, recargar }) {
                 </tr>
                 {expandido === t.id && (
                   <tr>
-                    <td colSpan={6} className="bg-light">
+                    <td colSpan={7} className="bg-light">
                       {t.horasPorMecanico?.length > 0 && (
                         <div className="small mb-2">
-                          <span className="fw-bold">Tiempo por mecánico:</span>{' '}
+                          <span className="fw-bold">Tiempo real por mecánico:</span>{' '}
                           {t.horasPorMecanico.map((h, i) => (
                             <span key={i} className="badge bg-primary-subtle text-primary me-1">
                               {h.nombre || 'Sin asignar'}: {fmtHoras(h.minutos)}

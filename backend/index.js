@@ -237,7 +237,7 @@ const trabajoOut = (t, horas) => t && ({
   id: t.id, ordenId: num(t.orden_id), mecanicoId: num(t.mecanico_id),
   equipoId: num(t.equipo_id), descripcion: t.descripcion, estado: t.estado,
   orden: t.orden, iniciadoEn: t.iniciado_en, terminadoEn: t.terminado_en,
-  creadoEn: t.creado_en, valorHora: num(t.valor_hora),
+  creadoEn: t.creado_en, valorHora: num(t.valor_hora), horasLts: num(t.horas_lts),
   minutosEfectivos: horas ? horas.minutos : null,
   horasPorMecanico: horas ? horas.porMecanico : null,
   mecanico: t.mecanico_nombre ? { nombre: t.mecanico_nombre } : null,
@@ -909,7 +909,7 @@ app.get('/api/ordenes/:id/trabajos', verificarToken, async (req, res) => {
 app.post('/api/ordenes/:id/trabajos', verificarToken, soloStaff, async (req, res) => {
   const orden = await db('ordenes').where({ id: req.params.id }).first();
   if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
-  const { descripcion, mecanicoId, equipoId, orden: pos, valorHora } = req.body || {};
+  const { descripcion, mecanicoId, equipoId, orden: pos, valorHora, horasLts } = req.body || {};
   if (!descripcion?.trim()) return res.status(400).json({ error: 'Descripción requerida' });
   // tarifa default: la del mecánico asignado, si no se especificó una
   let tarifa = valorHora === '' || valorHora == null ? null : valorHora;
@@ -921,18 +921,20 @@ app.post('/api/ordenes/:id/trabajos', verificarToken, soloStaff, async (req, res
     orden_id: orden.id, descripcion: descripcion.trim(),
     mecanico_id: mecanicoId || null, equipo_id: equipoId || null, orden: pos || 0,
     valor_hora: tarifa,
+    horas_lts: horasLts === '' || horasLts == null ? null : horasLts,
   }).returning('*');
   res.status(201).json(trabajoOut(row));
 });
 
 app.put('/api/trabajos/:id', verificarToken, soloStaff, async (req, res) => {
-  const { descripcion, mecanicoId, equipoId, orden: pos, valorHora } = req.body || {};
+  const { descripcion, mecanicoId, equipoId, orden: pos, valorHora, horasLts } = req.body || {};
   const data = {};
   if (descripcion !== undefined) data.descripcion = descripcion.trim();
   if (mecanicoId !== undefined) data.mecanico_id = mecanicoId || null;
   if (equipoId !== undefined) data.equipo_id = equipoId || null;
   if (pos !== undefined) data.orden = pos;
   if (valorHora !== undefined) data.valor_hora = valorHora === '' || valorHora === null ? null : valorHora;
+  if (horasLts !== undefined) data.horas_lts = horasLts === '' || horasLts === null ? null : horasLts;
   const [row] = await db('orden_trabajos').where({ id: req.params.id }).update(data).returning('*');
   if (!row) return res.status(404).json({ error: 'Trabajo no encontrado' });
   res.json(trabajoOut(row));
@@ -1067,8 +1069,9 @@ app.post('/api/presupuestos/:id/responder', verificarToken, async (req, res) => 
   res.json({ ok: true, estado: nuevoEstado });
 });
 
-// Importa la mano de obra registrada en los trabajos de la orden:
-// un ítem por mecánico y trabajo (horas efectivas × tarifa/hora).
+// Importa la mano de obra registrada en los trabajos de la orden.
+// Lo que se factura son las horas LTS (tempario) que cargó el jefe; si el
+// trabajo no tiene LTS se usan las horas reales cronometradas por mecánico.
 // La tarifa es la del trabajo, o la del mecánico si el trabajo no tiene.
 app.post('/api/presupuestos/:id/importar-mano-obra', verificarToken, soloStaff, async (req, res) => {
   const p = await db('presupuestos').where({ id: req.params.id }).first();
@@ -1083,22 +1086,29 @@ app.post('/api/presupuestos/:id/importar-mano-obra', verificarToken, soloStaff, 
     .leftJoin('mecanicos', 'trabajo_eventos.mecanico_id', 'mecanicos.id')
     .whereIn('trabajo_eventos.trabajo_id', trabajos.map((t) => t.id))
     .select('trabajo_eventos.*',
-      db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"),
-      'mecanicos.valor_hora as mecanico_valor_hora');
+      db.raw("coalesce(mecanicos.nombre || ' ' || mecanicos.apellido, null) as mecanico_nombre"));
   const porTrabajo = new Map();
   for (const ev of eventos) {
     const k = Number(ev.trabajo_id);
     porTrabajo.set(k, [...(porTrabajo.get(k) || []), ev]);
   }
-  // valor/hora de cada mecánico para los tramos
-  const tarifaMecanico = new Map();
-  for (const ev of eventos) {
-    if (ev.mecanico_id && !tarifaMecanico.has(Number(ev.mecanico_id)))
-      tarifaMecanico.set(Number(ev.mecanico_id), ev.mecanico_valor_hora);
-  }
+  const tarifaMecanico = new Map(
+    (await db('mecanicos').select('id', 'valor_hora')).map((m) => [Number(m.id), m.valor_hora]));
   const nuevos = [];
   for (const t of trabajos) {
     if (yaImportados.has(Number(t.id))) continue;
+    const lts = Number(t.horas_lts);
+    if (lts > 0) {
+      // horas del tempario: un ítem por trabajo (lo que se cobra)
+      nuevos.push({
+        presupuesto_id: p.id, trabajo_id: t.id, mecanico_id: t.mecanico_id,
+        descripcion: `Mano de obra — ${t.descripcion} — ${lts} LTS`,
+        tipo: 'mano_obra', cantidad: lts,
+        precio_unit: t.valor_hora ?? tarifaMecanico.get(Number(t.mecanico_id)) ?? 0,
+      });
+      continue;
+    }
+    // sin LTS: horas reales por mecánico
     const { porMecanico } = resumirHoras(porTrabajo.get(Number(t.id)) || []);
     for (const pm of porMecanico) {
       const horas = Math.round((pm.minutos / 60) * 100) / 100;
@@ -1112,7 +1122,7 @@ app.post('/api/presupuestos/:id/importar-mano-obra', verificarToken, soloStaff, 
     }
   }
   if (!nuevos.length)
-    return res.status(400).json({ error: 'No hay horas nuevas para importar (ya importadas o sin tiempo registrado)' });
+    return res.status(400).json({ error: 'No hay horas nuevas para importar (ya importadas, sin LTS ni tiempo registrado)' });
   await db('presupuesto_items').insert(nuevos);
   const items = await db('presupuesto_items').where({ presupuesto_id: p.id }).orderBy('id');
   const pago = await db('pagos').where({ presupuesto_id: p.id }).orderBy('id', 'desc').first();

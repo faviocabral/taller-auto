@@ -279,6 +279,10 @@ alter table evidencias add column if not exists trabajo_id bigint
 alter table mecanicos add column if not exists valor_hora numeric(12,0);
 alter table orden_trabajos add column if not exists valor_hora numeric(12,0);
 
+-- Tempario: horas LTS que carga el jefe de taller por trabajo — es lo que se
+-- factura (distinto de las horas reales cronometradas por el mecánico)
+alter table orden_trabajos add column if not exists horas_lts numeric(6,2);
+
 -- Los ítems de mano de obra importados desde los trabajos quedan marcados
 -- (evita doble importación y da trazabilidad de qué horas se cobraron)
 alter table presupuesto_items add column if not exists trabajo_id bigint
