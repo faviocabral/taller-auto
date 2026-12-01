@@ -24,6 +24,18 @@ export const aviso = (mensaje, icon = 'warning') =>
     timerProgressBar: true,
   });
 
+// Loader bloqueante — la pantalla queda bloqueada hasta desbloquearPantalla()
+export const bloquearPantalla = (titulo = 'Procesando...') =>
+  Swal.fire({
+    title: titulo,
+    allowOutsideClick: false,
+    allowEscapeKey: false,
+    showConfirmButton: false,
+    didOpen: () => Swal.showLoading(),
+  });
+
+export const desbloquearPantalla = () => Swal.close();
+
 // Confirmación (reemplaza confirm()) — devuelve Promise<boolean>
 export const confirmar = async (titulo, texto = 'Esta acción no se puede deshacer.') => {
   const res = await Swal.fire({
