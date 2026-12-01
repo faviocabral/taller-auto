@@ -30,8 +30,12 @@ const TITULOS = {
   reportes: 'Reportes',
 };
 
+// Breakpoint del menú lateral (mismo que AdminLTE): <992px el sidebar es
+// overlay con backdrop y se cierra solo; ≥992px empuja el contenido.
+const BREAKPOINT = 992;
+
 export default function Dashboard({ usuario, onLogout }) {
-  const esMobileRef = useRef(window.innerWidth < 768);
+  const esMobileRef = useRef(window.innerWidth < BREAKPOINT);
   const [esMobile, setEsMobile] = useState(esMobileRef.current);
   const [isSidebarOpen, setIsSidebarOpen] = useState(!esMobileRef.current);
   const [currentView, setCurrentView] = useState('ordenes');
@@ -58,7 +62,7 @@ export default function Dashboard({ usuario, onLogout }) {
   //  el browser mobile dispara resize al scrollear por la barra de URL)
   useEffect(() => {
     const handleResize = () => {
-      const mobile = window.innerWidth < 768;
+      const mobile = window.innerWidth < BREAKPOINT;
       if (mobile !== esMobileRef.current) {
         esMobileRef.current = mobile;
         setEsMobile(mobile);
