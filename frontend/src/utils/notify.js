@@ -1,7 +1,19 @@
 import Swal from 'sweetalert2';
 
+// Dedupe de mensajes: un doble-submit dispara dos handlers que esperan la
+// misma mutación y muestran el mismo toast — si el mensaje se repite dentro
+// de ~1s solo se muestra una vez.
+let ultimo = { mensaje: null, ts: 0 };
+const esRepetido = (mensaje) => {
+  const ahora = Date.now();
+  const repetido = mensaje === ultimo.mensaje && ahora - ultimo.ts < 1200;
+  ultimo = { mensaje, ts: ahora };
+  return repetido;
+};
+
 // Toast rápido (éxito/info) — esquina superior, desaparece solo
 export const toast = (mensaje, icon = 'success') =>
+  !esRepetido(mensaje) &&
   Swal.fire({
     toast: true,
     position: 'top-end',
@@ -14,6 +26,7 @@ export const toast = (mensaje, icon = 'success') =>
 
 // Aviso de validación o información — toast con más tiempo de lectura
 export const aviso = (mensaje, icon = 'warning') =>
+  !esRepetido(mensaje) &&
   Swal.fire({
     toast: true,
     position: 'top-end',
